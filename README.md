@@ -105,6 +105,14 @@ bun test/e2e.ts --guest
 
 Logged in, the series check also passed. *Сумеречная зона* (2002) returned 44 episodes, and S1E2 played.
 
+### On-device check (Grayjay Android, Pixel 7)
+
+- Installed from the raw GitHub config URL (`grayjay://plugin/…`). The plugin settings render.
+- Login through Grayjay's login browser on `rezka.ag/login/` worked, and the source then showed *Logout*.
+- Searching "Night of the Living Dead" lists HDrezka results next to YouTube. The film played, showing the original title, ratings, director and duration (1:36:41).
+- The quality menu shows one button per voiceover (Tycoon, Film Prestige, Дольский, Цікава Ідея (Украинский), Оригинал). Each voiceover lists its own qualities, from 360p to 1080p Ultra, plus 2K/4K for Оригинал. Subtitles are listed too. Switching to *1080p Ultra · Оригинал* kept playing.
+- Searching the series shows it as a playlist (44 videos), and S1E2 played.
+
 ## Known limitations
 
 - Stream URLs are signed and expire after a few hours. Grayjay fetches fresh ones each time a video is opened.

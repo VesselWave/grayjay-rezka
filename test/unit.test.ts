@@ -133,6 +133,12 @@ describe("page parsing", () => {
   });
 });
 
+describe("stripTags", () => {
+  test("does not leave spaces before punctuation from removed tags", () => {
+    expect(call("stripTags", `<a href="/g/1">Ужасы</a>, <a href="/g/2">Зарубежные</a>`)).toBe("Ужасы, Зарубежные");
+  });
+});
+
 describe("solveAnubis", () => {
   test("finds a nonce whose hash meets the difficulty and calls pass-challenge", () => {
     const captured: string[] = [];

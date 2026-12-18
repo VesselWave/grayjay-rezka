@@ -127,7 +127,8 @@ source.getPlaylist = function (url) {
     const videos = episodes.map(function (ep) {
         return new PlatformVideo({
             id: new PlatformID(PLATFORM, `${meta.id}-s${ep.season}e${ep.episode}`, config.id),
-            name: `${meta.title} — S${ep.season}E${ep.episode}${ep.name ? " · " + ep.name : ""}`,
+            // Generic labels ("Серия 3") add nothing to "S1E3"; keep only real episode titles.
+            name: `${meta.title} — S${ep.season}E${ep.episode}${ep.name && !/^Серия \d+$/.test(ep.name) ? " · " + ep.name : ""}`,
             thumbnails: thumbnailsFor(meta.poster),
             author: authorFor(meta),
             uploadDate: meta.uploadDate,
@@ -808,7 +809,7 @@ function matchOne(text, regex) {
 }
 
 function stripTags(html) {
-    return String(html).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    return String(html).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replace(/ ([,.:;)])/g, "$1").trim();
 }
 
 function decodeEntities(text) {

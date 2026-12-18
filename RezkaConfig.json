@@ -8,7 +8,7 @@
     "repositoryUrl": "https://github.com/VesselWave/grayjay-rezka",
     "scriptUrl": "./RezkaScript.js",
     "iconUrl": "./RezkaIcon.png",
-    "version": 1,
+    "version": 2,
     "id": "c075d0dd-9f7a-42dd-9d88-4a6a4858d493",
     "packages": ["Http", "Utilities"],
     "allowEval": false,

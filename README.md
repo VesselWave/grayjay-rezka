@@ -29,6 +29,8 @@ The plugin uses that:
 - The voiceover picked by the **Preferred voiceover** setting gets `original: true`, so it plays first. The options are site default, original audio, Ukrainian, or dubbing. If a title has no voiceover of that kind, the site default is used.
 - The description lists every voiceover and marks the preferred one with ✓.
 
+To switch voiceover, open the quality menu, tap the voiceover's button, then **tap one of the quality rows under it**. The button on its own only filters the list, so the audio keeps playing the old voiceover until you pick a row. This is how Grayjay's language filter works, not something the plugin controls.
+
 Each extra voiceover costs one request to `ajax/get_cdn_series/`, and they all go out together through `http.batch()`. Turn off **Load all voiceovers** to load only the preferred one.
 
 Each source is named `"<quality> · <translator>"`. Grayjay's default "simplify sources" option merges sources that have the same pixel count and language. rezka's "1080p Ultra" is 1080p at a higher bitrate, so it is reported as 1920×1081. Without that, it would be merged into plain 1080p and disappear.

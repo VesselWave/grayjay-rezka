@@ -277,8 +277,12 @@ if (!guestOnly) {
 
   const desktop = await loadPlugin({ authCookies: cookies, platform: "desktop" });
   const desktopDetails = desktop.source.getContentDetails(`${BASE}/films/horror/2099-noch-zhivyh-mertvecov-1968.html`);
-  console.log(`\n## Grayjay Desktop\n${desktopDetails.video.plugin_type} with ${desktopDetails.video.videoSources.length} MP4 sources (Desktop can't start an HLS video + HLS audio pair)`);
+  const desktopFirst = desktopDetails.video.videoSources[0];
+  const desktopHlsErr = await hlsCheck(desktopFirst);
+  console.log(`\n## Grayjay Desktop\n${desktopDetails.video.plugin_type} with ${desktopDetails.video.videoSources.length} ${desktopFirst?.plugin_type} sources; sample stream ${desktopHlsErr ?? "OK"}`);
   if (desktopDetails.video.plugin_type !== "MuxVideoSourceDescriptor") throw new Error("Desktop must get muxed sources");
+  if (desktopFirst?.plugin_type !== "HLSSource") throw new Error("Desktop muxed sources must be HLSSource for subtitle support");
+  if (desktopHlsErr) throw new Error(`Desktop HLS check failed: ${desktopHlsErr}`);
 
   console.log("\n## Guest vs logged in");
   for (let i = 0; i < PUBLIC_DOMAIN_FILMS.length; i++) {

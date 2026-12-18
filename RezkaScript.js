@@ -311,30 +311,40 @@ function buildSeparateSources(results, preferred, duration) {
 }
 
 /**
- * Fallback mode ("Separate voiceover and quality menus" off): rezka's muxed
- * MP4 files. Each voiceover is a `language` group, which Grayjay shows as
- * filter buttons above the quality list.
+ * Fallback mode ("Separate voiceover and quality menus" off, or Grayjay Desktop):
+ * - Desktop gets rezka's muxed HLS playlists (`HLSSource`): Desktop's player
+ *   rejects unmuxed HLS pairs, and its `VideoUrlSource` + subtitle path throws
+ *   in `DashBuilder` without `IStreamMetaDataSource`, whereas muxed HLS handles
+ *   subtitles through `/Details/SubtitleHLS`.
+ * - Android with "Separate voiceover and quality menus" off keeps muxed MP4
+ *   files (`VideoUrlSource`) as a non-HLS fallback.
+ * Each voiceover is a `language` group, which Grayjay shows as filter buttons
+ * above the quality list.
  */
 function buildMuxedSources(results, preferred, duration) {
+    const useHls = !separateSourcesSupported();
     const video = [];
     for (const result of results) {
         const variants = result.streams.map(function (stream) {
             const dims = QUALITIES[stream.quality] ?? guessDimensions(stream.quality);
-            return {
+            const entry = {
                 width: dims[0],
                 height: dims[1],
-                container: "video/mp4",
-                codec: "",
                 name: stream.quality,
-                bitrate: 0,
                 duration: duration,
-                url: stream.url,
+                url: useHls ? muxedHlsUrl(stream.url) : stream.url,
                 language: voiceoverLabel(result.translator),
                 original: result.translator === preferred
             };
+            if (!useHls) {
+                entry.container = "video/mp4";
+                entry.codec = "";
+                entry.bitrate = 0;
+            }
+            return entry;
         });
         for (let i = 0; i < variants.length; i++)
-            video.push(makeMuxedSource(variants, i));
+            video.push(makeMuxedSource(variants, i, [i], useHls));
     }
     return { video: video, audio: null };
 }
@@ -362,6 +372,11 @@ function collectSubtitles(results) {
  */
 function separateSourcesSupported() {
     return bridge.buildPlatform !== "desktop";
+}
+
+/** Muxed HLS playlist URL for a rezka MP4 (carries both video and audio). */
+function muxedHlsUrl(mp4Url) {
+    return `${mp4Url}:hls:manifest.m3u8`;
 }
 
 /** HLS playlist URL for a subset of a rezka MP4's tracks ("v1" = video, "v2-a1" = audio). */
@@ -470,21 +485,22 @@ function fallbackFor(content) {
         .GET(videoPlaylistUrl(content, video.index), { "User-Agent": USER_AGENT }, false)
         .GET(audioPlaylistUrl(content, audio.voice, audio.file), { "User-Agent": USER_AGENT }, false)
         .execute();
-    const answers = function (response) {
-        return !!response && response.isOk && typeof response.body === "string" && response.body.startsWith("#EXTM3U");
-    };
 
     let videoIndex = video.index;
     let audioFile = audio.file;
-    if (!answers(responses[0]))
+    if (!isPlaylistOk(responses[0]))
         videoIndex = nearestOtherQuality(content, video.index);
-    if (!answers(responses[1]))
+    if (!isPlaylistOk(responses[1]))
         audioFile = (audio.file + 1) % content.voices[audio.voice].files.length;
     log(`HDrezka fallback: video ${content.videos[video.index].name} -> ${content.videos[videoIndex].name}, `
         + `audio ${content.voices[audio.voice].name} file ${audio.file} -> ${audioFile}`);
     return new UnMuxVideoSourceDescriptor(
         [makeVideoTrack(content, videoIndex)],
         [makeAudioTrack(content, audio.voice, audioFile, true)]);
+}
+
+function isPlaylistOk(response) {
+    return !!response && response.isOk && typeof response.body === "string" && response.body.startsWith("#EXTM3U");
 }
 
 /** The next lower quality, or the next higher one when already at the lowest. */
@@ -494,13 +510,53 @@ function nearestOtherQuality(content, index) {
     return index > 0 ? index - 1 : index + 1;
 }
 
-/** Muxed MP4 source that falls back to the nearest other quality of the same voiceover. */
-function makeMuxedSource(variants, index) {
-    const source = new VideoUrlSource(variants[index]);
+function nearestUntriedIndices(length, index, tried) {
+    const out = [];
+    for (let d = 1; d < length; d++) {
+        if (index - d >= 0 && tried.indexOf(index - d) === -1)
+            out.push(index - d);
+        if (index + d < length && tried.indexOf(index + d) === -1)
+            out.push(index + d);
+    }
+    return out;
+}
+
+/**
+ * Muxed source that falls back through untried qualities of the same voiceover,
+ * probing HLS playlists to skip dead CDN nodes without bouncing back.
+ */
+function makeMuxedSource(variants, index, tried, useHls) {
+    const source = useHls ? new HLSSource(variants[index]) : new VideoUrlSource(variants[index]);
+    const seen = tried ? tried.slice() : [index];
     source.getFallbackSource = function () {
-        if (variants.length < 2)
+        const candidates = nearestUntriedIndices(variants.length, index, seen);
+        if (candidates.length === 0)
             return null;
-        return new VideoSourceDescriptor([makeMuxedSource(variants, index > 0 ? index - 1 : index + 1)]);
+        let next = candidates[0];
+        const nextSeen = seen.slice();
+        if (useHls) {
+            const batch = http.batch();
+            for (const c of candidates)
+                batch.GET(variants[c].url, { "User-Agent": USER_AGENT }, false);
+            const responses = batch.execute();
+            let picked = false;
+            for (let i = 0; i < candidates.length; i++) {
+                nextSeen.push(candidates[i]);
+                if (isPlaylistOk(responses[i])) {
+                    next = candidates[i];
+                    picked = true;
+                    break;
+                }
+            }
+            if (!picked) {
+                nextSeen.length = seen.length;
+                nextSeen.push(next);
+            }
+        } else {
+            nextSeen.push(next);
+        }
+        log(`HDrezka muxed fallback: ${variants[index].name} -> ${variants[next].name}`);
+        return new VideoSourceDescriptor([makeMuxedSource(variants, next, nextSeen, useHls)]);
     };
     return source;
 }

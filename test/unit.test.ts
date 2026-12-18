@@ -170,12 +170,45 @@ describe("separate audio/video sources", () => {
     });
   });
 
-  test("muxed fallback keeps voiceovers as language filters", () => {
+  test("muxed fallback keeps voiceovers as language filters and never bounces", () => {
     const tycoon = t("85", "Tycoon");
-    const out = call("buildMuxedSources", [{ translator: tycoon, streams: streams("360p", "720p"), subtitles: [] }], tycoon, 100);
+    const out = call("buildMuxedSources", [{ translator: tycoon, streams: streams("360p", "480p", "720p"), subtitles: [] }], tycoon, 100);
     expect(out.audio).toBeNull();
-    expect(out.video[1]).toMatchObject({ plugin_type: "VideoUrlSource", name: "720p", language: "🔊 Tycoon", original: true, url: "https://cdn/720p.mp4" });
-    expect(out.video[1].getFallbackSource().videoSources[0].url).toBe("https://cdn/360p.mp4");
+    expect(out.video[2]).toMatchObject({ plugin_type: "VideoUrlSource", name: "720p", language: "🔊 Tycoon", original: true, url: "https://cdn/720p.mp4" });
+    const step1 = out.video[2].getFallbackSource().videoSources[0];
+    expect(step1.url).toBe("https://cdn/480p.mp4");
+    const step2 = step1.getFallbackSource().videoSources[0];
+    expect(step2.url).toBe("https://cdn/360p.mp4");
+    expect(step2.getFallbackSource()).toBeNull();
+  });
+
+  test("desktop muxed mode uses HLS and probes past dead CDN nodes", () => {
+    const bridge = vm.runInContext("bridge", plugin.context);
+    const originalPlatform = bridge.buildPlatform;
+    bridge.buildPlatform = "desktop";
+    try {
+      const tycoon = t("85", "Tycoon");
+      const out = call("buildMuxedSources", [{ translator: tycoon, streams: streams("360p", "480p", "720p", "1080p"), subtitles: [] }], tycoon, 100);
+      expect(out.audio).toBeNull();
+      expect(out.video[2]).toMatchObject({ plugin_type: "HLSSource", name: "720p", language: "🔊 Tycoon", original: true, url: "https://cdn/720p.mp4:hls:manifest.m3u8" });
+
+      // 480p is dead, 1080p answers -> skips 480p, picks 1080p, then next fallback picks 360p, then stops.
+      withPlaylists((url) => !url.includes("/480p.mp4"), () => {
+        const fb1 = out.video[2].getFallbackSource().videoSources[0];
+        expect(fb1.url).toBe("https://cdn/1080p.mp4:hls:manifest.m3u8");
+        const fb2 = fb1.getFallbackSource().videoSources[0];
+        expect(fb2.url).toBe("https://cdn/360p.mp4:hls:manifest.m3u8");
+        expect(fb2.getFallbackSource()).toBeNull();
+      });
+
+      // Transient outage (none answer) -> retries nearest untried quality.
+      withPlaylists(() => false, () => {
+        const fb = out.video[2].getFallbackSource().videoSources[0];
+        expect(fb.url).toBe("https://cdn/480p.mp4:hls:manifest.m3u8");
+      });
+    } finally {
+      bridge.buildPlatform = originalPlatform;
+    }
   });
 });
 

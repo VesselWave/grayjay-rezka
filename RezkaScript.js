@@ -24,11 +24,12 @@ const MIRRORS = [
     "https://hdrezka.sh"
 ];
 
-// Every host whose item pages this plugin accepts (mirrors plus historical domains).
+// Hosts whose item links this plugin opens (rewritten to the chosen mirror).
+// Each one answered a live request in Dec 2026 (page, redirect, or error page).
 const KNOWN_HOSTS = [
     "rezka.ag", "hdrezka.ag", "hdrezka.me", "hdrezka.website", "rezka-ua.tv",
-    "hdrezka.kim", "hdrezka.sh", "hdrezka.ac", "hdrezka.co", "hdrezka.cm",
-    "rezka.fi", "standby-rezka.tv", "hdrezka.re", "hdrezka.tv"
+    "hdrezka.kim", "hdrezka.sh", "hdrezka.co", "hdrezka.cm", "rezka.fi",
+    "standby-rezka.tv", "hdrezka.re"
 ];
 
 // Anubis (the bot wall in front of rezka) only challenges browser-like

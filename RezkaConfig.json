@@ -8,7 +8,7 @@
     "repositoryUrl": "https://github.com/VesselWave/grayjay-rezka",
     "scriptUrl": "./RezkaScript.js",
     "iconUrl": "./RezkaIcon.png",
-    "version": 3,
+    "version": 4,
     "id": "c075d0dd-9f7a-42dd-9d88-4a6a4858d493",
     "packages": [
         "Http",
@@ -17,16 +17,13 @@
     "allowEval": false,
     "allowUrls": [
         "rezka.ag",
-        "hdrezka.ag",
         "hdrezka.me",
         "hdrezka.website",
         "rezka-ua.tv",
         "hdrezka.kim",
         "hdrezka.sh",
-        "hdrezka.ac",
         ".hdrezka.ac",
         ".voidboost.one",
-        ".voidboost.cc",
         ".voidboost.com",
         ".voidviral.org"
     ],

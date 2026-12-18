@@ -6,7 +6,7 @@ A [Grayjay](https://grayjay.app) plugin for [rezka.ag](https://rezka.ag) (HDrezk
 |---|---|
 | `RezkaConfig.json` | Plugin config: id, URLs, allowed hosts, login, settings |
 | `RezkaScript.js` | Plugin script |
-| `RezkaIcon.png` | Icon |
+| `RezkaIcon.png` / `RezkaIcon.svg` | Icon: HDrezka's round "HD REZKA" mark. The letter paths come from rezka's own logo SVG; the orange-to-red gradient is sampled from its `hd_logo.png`. |
 | `test/` | Bun harness that runs the script in a stubbed Grayjay runtime |
 
 ## Features

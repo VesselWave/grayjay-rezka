@@ -245,6 +245,59 @@ describe("stripTags", () => {
   });
 });
 
+describe("production hardening", () => {
+  /** Temporarily replaces a member of the plugin's `http` object. */
+  function stubHttp(name: string, impl: (...args: any[]) => any, fn: () => void) {
+    const http = vm.runInContext("http", plugin.context);
+    const original = http[name];
+    http[name] = impl;
+    try {
+      fn();
+    } finally {
+      http[name] = original;
+    }
+  }
+
+  test("search suggestions come from rezka's live search", () => {
+    const body = `<ul class="b-search__section_list"><li><a href="x"><span class="enty">Ночь кометы</span> (Night of the Comet, 2019)</a></li><li><a href="y"><span class="enty">Ночь живых мертвецов</span> (Night of the Living Dead, 1968)</a></li><li><a href="z"><span class="enty">Ночь кометы</span></a></li></ul>`;
+    let posted = "";
+    stubHttp("POST", (url: string, form: string) => ((posted = `${url} ${form}`), { code: 200, isOk: true, body }), () => {
+      expect(plugin.source.searchSuggestions("night of")).toEqual(["Ночь кометы", "Ночь живых мертвецов"]);
+    });
+    expect(posted).toBe("https://rezka.ag/engine/ajax/search.php q=night%20of");
+    expect(plugin.source.searchSuggestions("n")).toEqual([]);
+  });
+
+  test("recommendations parse the page's side list, including its 'misc' info line", () => {
+    const page = `<div class="b-sidelist"> <div class="b-content__inline_item" data-id="25856" data-url="https://rezka-ag.net/films/horror/25856-holodnaya-luna-2016.html"> <div class="b-content__inline_item-cover"> <a href="#"> <img src="https://static/p.jpg" /> <span class="cat films"><i class="entity">Фильм</i></span> </a> </div> <div class="b-content__inline_item-link"> <a href="#">Холодная Луна</a> <div class="misc">2016, США, Ужасы</div> </div></div>`;
+    const items = call("parseRecommendations", page);
+    expect(items.map((i: any) => [i.name, i.url, i.author.name])).toEqual([["Холодная Луна", "https://rezka.ag/films/horror/25856-holodnaya-luna-2016.html", "2016, США, Ужасы"]]);
+    expect(call("parseRecommendations", "<html></html>")).toEqual([]);
+  });
+
+  test("guest pages are recognised by rezka's log-in link", () => {
+    expect(call("isGuestPage", `<a class="b-tophead__login" href="/login/">Вход</a>`)).toBe(true);
+    expect(call("isGuestPage", `<a class="b-tophead-logout" href="/logout/">Выход</a>`)).toBe(false);
+  });
+
+  test("Anubis challenges above difficulty 5 are refused instead of hanging", () => {
+    const html = `<script id="anubis_challenge" type="application/json">${JSON.stringify({ rules: { algorithm: "fast", difficulty: 8 }, challenge: { id: "x", randomData: "y" } })}</script>`;
+    expect(() => call("solveAnubis", "https://rezka.ag/x.html", html, {})).toThrow(/too hard/);
+  });
+
+  test("voiceovers from another cut are reported, not mixed in", () => {
+    const tr = (id: string, name: string, camrip = "0") => ({ id, name, language: "", isCamrip: camrip, isAds: "0", isDirector: "0" });
+    const a = tr("1", "Tycoon");
+    const b = tr("2", "Camrip voice", "1");
+    const out = call("buildSeparateSources", [
+      { translator: a, streams: [{ quality: "720p", url: "https://cdn/a.mp4" }], subtitles: [] },
+      { translator: b, streams: [{ quality: "360p", url: "https://cdn/b.mp4" }], subtitles: [] },
+    ], a, 10);
+    expect(out.audio.map((x: any) => x.name)).toEqual(["Tycoon"]);
+    expect(out.excluded).toEqual(["Camrip voice"]);
+  });
+});
+
 describe("solveAnubis", () => {
   test("finds a nonce whose hash meets the difficulty and calls pass-challenge", () => {
     const captured: string[] = [];

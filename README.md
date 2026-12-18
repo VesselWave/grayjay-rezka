@@ -2,22 +2,54 @@
 
 A [Grayjay](https://grayjay.app) plugin for [rezka.ag](https://rezka.ag) (HDrezka). It was built to watch public-domain classics that HDrezka hosts, like *Night of the Living Dead* (1968), *Charade* (1963) and *Plan 9 from Outer Space*, inside Grayjay.
 
+**Status: beta.** The script is signed, and every change is checked in CI. It has been tested on Grayjay for Android (Pixel 7). See [Known limitations](#known-limitations).
+
+## Install
+
+<img src="docs/install-qr.png" alt="QR code for the plugin config URL" width="164" align="right" />
+
+In Grayjay, go to **Sources → Add Source** and either:
+
+- **Install by QR** and scan the code on the right, or
+- **Install by URL** with
+  `https://raw.githubusercontent.com/VesselWave/grayjay-rezka/main/RezkaConfig.json`.
+
+On the phone itself you can also open `grayjay://plugin/https://raw.githubusercontent.com/VesselWave/grayjay-rezka/main/RezkaConfig.json`.
+
+Then open the HDrezka source and tap **Login**. In some regions HDrezka only serves video to logged-in accounts.
+
+Updates come from the same URL. Grayjay offers them when `version` in the config goes up.
+
+## Files
+
 | File | Purpose |
 |---|---|
 | `RezkaConfig.json` | Plugin config: id, URLs, allowed hosts, login, settings |
 | `RezkaScript.js` | Plugin script |
 | `RezkaIcon.png` / `RezkaIcon.svg` | Icon: HDrezka's round "HD REZKA" mark. The letter paths come from rezka's own logo SVG; the orange-to-red gradient is sampled from its `hd_logo.png`. |
-| `test/` | Bun harness that runs the script in a stubbed Grayjay runtime |
+| `scripts/sign.ts` | Signs the script and writes the signature into the config |
+| `test/` | Unit and release tests, plus a live end-to-end run in a stubbed Grayjay runtime |
 
 ## Features
 
 - **Home**: a HDrezka list, chosen in settings: films watched now, popular films, latest films, or everything new.
-- **Search**: films come back as videos. Series come back as playlists with one entry per episode.
+- **Search**: films come back as videos. Series come back as playlists with one entry per episode. Suggestions come from HDrezka's live search as you type.
+- **Recommended tab**: the "watch more" list from the film's page.
 - **Details**: title, poster, year, duration, director, country, genres, IMDb / Кинопоиск / HDrezka ratings, the description, and subtitles (VTT, each language listed once).
 - **Qualities**: each quality rezka offers is its own row in Grayjay's quality menu: 360p, 480p, 720p, 1080p, 1080p Ultra, and 2K/4K when the title has them.
 - **Voiceovers (translators)**: see below.
 - **Login** through Grayjay's built-in login flow.
-- **Mirrors**: rezka.ag, hdrezka.me, hdrezka.website, rezka-ua.tv, hdrezka.kim and hdrezka.sh. Links from any of them (plus older domains) open in the plugin.
+- **Mirrors**: rezka.ag, hdrezka.me, hdrezka.website, rezka-ua.tv, hdrezka.kim and hdrezka.sh. Links from any of them (plus a few other rezka domains) open in the plugin.
+
+### Settings
+
+| Setting | Default | Effect |
+|---|---|---|
+| Separate voiceover and quality menus | on | Independent Video and Audio menus (HDrezka's HLS streams). Off: the combined MP4 files, with voiceovers as filter buttons above the quality list. |
+| Preferred voiceover | Site default | Which voiceover plays first: site default, original audio, Ukrainian, or dubbing. |
+| Load all voiceovers | on | One request per voiceover when a title opens. Off: only the preferred one. |
+| Home feed | Films: watching now | Which HDrezka list the Home tab shows. |
+| Mirror | rezka.ag | Domain for all requests. Login only works on rezka.ag. |
 
 ### Voiceover and quality menus
 
@@ -86,33 +118,26 @@ rezka.ag sits behind [Anubis](https://anubis.techaro.lol). Anubis only challenge
 
 rezka returns stream lists as `[360p]url1 or url2,[480p]…`. Sometimes the list is obfuscated: `#h` plus base64 with `//_//` separators, and base64 junk tokens built from 2–3 of the characters `@ # ! ^ $` spliced in. `decodeStreams()` strips the junk and decodes the base64. Plain lists pass through unchanged. Unit tests cover both forms.
 
-## Install
+## Development
 
-Grayjay installs plugins from a public URL that serves the config. `scriptUrl` and `iconUrl` resolve relative to it.
-
-1. Host this repo's files somewhere public. For a GitHub repo `VesselWave/grayjay-rezka`, `sourceUrl` in the config already points to
-   `https://raw.githubusercontent.com/VesselWave/grayjay-rezka/main/RezkaConfig.json`.
-   If you host it elsewhere, change `sourceUrl`.
-2. In Grayjay, go to **Sources → Add Source → Install by URL** and paste the config URL. You can also use **Install by QR** with a QR code of the URL:
-   ```sh
-   qrencode -t ansiutf8 'https://raw.githubusercontent.com/VesselWave/grayjay-rezka/main/RezkaConfig.json'
-   ```
-   or open `grayjay://plugin/<config URL>` on the phone.
-3. Open the HDrezka source and tap **Login**.
-
-The script is unsigned, so Grayjay shows a warning at install time. To sign it, set `scriptSignature` and `scriptPublicKey` as described in Grayjay's [Script Signing](https://github.com/futo-org/grayjay-android/blob/master/docs/Script%20Signing.md) docs, and bump `version` on every release.
-
-For development, Grayjay's DevServer (Settings → Developer → Start Server, then open `http://<phone-ip>:11337/dev`) can load the config URL and inject the plugin.
+For quick iteration, Grayjay's DevServer (Settings → Developer → Start Server, then open `http://<phone-ip>:11337/dev`) can load a config URL and inject the plugin.
 
 ## Testing
 
 ```sh
 bun install          # dev deps: @types/bun, typescript
-bun test             # offline unit tests: decoding, parsing, URL routing, Anubis solver
-bun run typecheck
+bun run check        # unit tests, release checks, typecheck (what CI runs)
 bun run e2e          # live run against rezka.ag, guest + logged in
 bun test/e2e.ts --guest
 ```
+
+The release checks (`test/release.test.ts`) fail when:
+
+- the script changed after signing,
+- the version has no changelog entry,
+- a setting has an invalid default,
+- the dropdown options no longer match the script's tables, or
+- a mirror or CDN host is missing from `allowUrls`.
 
 `test/runtime.ts` downloads Grayjay's real `source.js` (pinned commit, cached in `test/.cache/`) and runs it in a `node:vm` context together with the plugin. The context gets stubs for `bridge`, `http` (synchronous, through `curl`, with per-client cookie jars, redirects followed with cookies, `batch()`, and `allowUrls` enforcement) and `utility`.
 
@@ -125,7 +150,19 @@ bun test/e2e.ts --guest
 - Logs in through `ajax/login/` with `.secrets/rezka.env`, then repeats the checks and compares the results. That file holds `REZKA_LOGIN` and `REZKA_PASSWORD`. It is read as data, never sourced, and never printed.
 - Opens a series playlist and an episode.
 
-### Results (2026-12-18, from a US IP)
+## Releasing
+
+1. Change `RezkaScript.js` and bump `version` in `RezkaConfig.json`.
+2. Add a `changelog` entry for the new version. Grayjay shows it in the update prompt.
+3. Run `bun run sign`. It signs the script with `.secrets/grayjay-signing.pem`, or the key at `GRAYJAY_SIGNING_KEY`, and refuses a key that doesn't match the published `scriptPublicKey`.
+4. Run `bun run check` and `bun run e2e`.
+5. Push to `main`. Installed apps pick up the new version from `sourceUrl`.
+
+**The signing key is the plugin's identity.** Grayjay only installs an update over an existing install if it's signed with the same key; otherwise users have to uninstall and reinstall. Keep a backup of `.secrets/grayjay-signing.pem` outside this machine, for example in a password manager. It is gitignored and never committed.
+
+## Test results
+
+### End-to-end (2026-12-18, from a US IP)
 
 | Public-domain film | On rezka | Guest | Logged in |
 |---|---|---|---|
@@ -147,7 +184,9 @@ Logged in, the series check also passed. *Сумеречная зона* (2002) 
 - Installed from the raw GitHub config URL (`grayjay://plugin/…`). The plugin settings render.
 - Login through Grayjay's login browser on `rezka.ag/login/` worked, and the source then showed *Logout*.
 - Searching "Night of the Living Dead" lists HDrezka results next to YouTube. The film played, showing the original title, ratings, director and duration (1:36:41).
-- The quality menu shows one button per voiceover (Tycoon, Film Prestige, Дольский, Цікава Ідея (Украинский), Оригинал). Each voiceover lists its own qualities, from 360p to 1080p Ultra, plus 2K/4K for Оригинал. Subtitles are listed too. Switching to *1080p Ultra · Оригинал* kept playing.
+- Combined-MP4 mode (v2): the quality menu shows one button per voiceover (Tycoon, Film Prestige, Дольский, Цікава Ідея (Украинский), Оригинал), each with its own qualities. Switching to *1080p Ultra · Оригинал* kept playing.
+- Separate menus (v4/v5): Video lists 360p to 4K, Audio lists the five voiceovers, and Subtitles lists one row per language. Playback started on the video-only and audio-only HLS streams. Switching the voiceover kept the selected 2K quality. Right after that, one CDN node timed out from the phone's network and playback stopped; the CDN fallback in v5 handles that case, and it hasn't been exercised on the phone yet.
+- The new icon shows in Sources; the plugin updated in place from v3 to v5.
 - Searching the series shows it as a playlist (44 videos), and S1E2 played.
 
 ## Known limitations
@@ -155,4 +194,10 @@ Logged in, the series check also passed. *Сумеречная зона* (2002) 
 - Stream URLs are signed and expire after a few hours. Grayjay fetches fresh ones each time a video is opened.
 - `allowUrls` lists the mirrors and the CDN hosts seen so far (`*.voidboost.*`, `*.voidviral.org`). The player fetches video files outside the plugin sandbox, so a new CDN host does not break playback.
 - Series episode lists come from the default voiceover. An episode that only exists in another voiceover won't be listed.
-- There are no channels, comments or recommendations. HDrezka has no equivalent concept the plugin could map.
+- There are no channels or comments. HDrezka has no equivalent concept the plugin could map.
+- Casting has not been tested. If it fails with separate menus, try turning off **Separate voiceover and quality menus**.
+- Voiceovers from a different cut (camrip, director's cut) aren't in the Audio menu, because their video doesn't line up with the others. The description names them; the combined-MP4 mode plays them.
+
+## License
+
+[MIT](LICENSE)

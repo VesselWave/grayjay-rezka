@@ -1,15 +1,15 @@
 /*
- * HDrezka source for Grayjay.
+ * HDrezka (rezka.ag) source for Grayjay.
  *
- * Films are returned as PlatformVideo. Series are returned as PlatformPlaylist
- * (one entry per episode); episode URLs carry the season and episode in the
- * fragment, e.g. ".../12345-name.html#s=1&e=3".
- *
- * Voiceovers ("translators") are exposed through Grayjay's per-source
- * `language` field: every video source carries the translator name as its
- * language, so the quality picker shows a translator button row with that
- * translator's qualities underneath. The preferred translator is flagged
- * `original: true`, which makes Grayjay pick it by default.
+ * - Films are PlatformVideo; series are PlatformPlaylist with one entry per
+ *   episode (".../12345-name.html#s=1&e=3").
+ * - Video and voiceover are independent: video-only HLS per quality plus
+ *   audio-only HLS per voiceover, cut on the fly by rezka's CDN (see
+ *   buildSeparateSources). A setting falls back to rezka's muxed MP4 files.
+ * - Login uses Grayjay's login browser; some regions only get streams when
+ *   logged in.
+ * - rezka sits behind Anubis; plain-client user agents pass, and the plugin
+ *   can solve the proof of work if challenged.
  */
 
 const PLATFORM = "HDrezka";
@@ -29,7 +29,7 @@ const MIRRORS = [
 const KNOWN_HOSTS = [
     "rezka.ag", "hdrezka.ag", "hdrezka.me", "hdrezka.website", "rezka-ua.tv",
     "hdrezka.kim", "hdrezka.sh", "hdrezka.co", "hdrezka.cm", "rezka.fi",
-    "standby-rezka.tv", "hdrezka.re"
+    "standby-rezka.tv", "hdrezka.re", "rezka-ag.net"
 ];
 
 // Anubis (the bot wall in front of rezka) only challenges browser-like
@@ -81,7 +81,20 @@ source.getHome = function (continuationToken) {
 };
 
 source.searchSuggestions = function (query) {
-    return [];
+    if (typeof query !== "string" || query.trim().length < 2)
+        return [];
+    const response = http.POST(`${baseUrl()}/engine/ajax/search.php`, encodeForm({ q: query.trim() }), ajaxHeaders(), true);
+    if (!response.isOk)
+        return [];
+    const titles = [];
+    const regex = /<span class="enty">([\s\S]*?)<\/span>/g;
+    let m;
+    while ((m = regex.exec(response.body)) !== null) {
+        const title = decodeEntities(stripTags(m[1]));
+        if (title && titles.indexOf(title) === -1)
+            titles.push(title);
+    }
+    return titles;
 };
 
 source.getSearchCapabilities = function () {
@@ -184,6 +197,9 @@ source.getContentDetails = function (url) {
 
     if (videoSources.length === 0) {
         const blocked = page.includes("b-player__restricted");
+        // Grayjay still holds login cookies, but rezka served the guest page.
+        if (bridge.isLoggedIn() && isGuestPage(page))
+            throw new ScriptLoginRequiredException("Your HDrezka login has expired. Log in to the HDrezka source again.");
         if (!bridge.isLoggedIn())
             throw new ScriptLoginRequiredException(blocked
                 ? "HDrezka blocks this video in your region for guests. Log in to the HDrezka source to watch it."
@@ -208,15 +224,29 @@ source.getContentDetails = function (url) {
         url: detailsUrl,
         shareUrl: detailsUrl,
         isLive: false,
-        description: buildDescription(meta, translators, preferred, separate),
+        description: buildDescription(meta, translators, preferred, separate, sources.excluded ?? []),
         video: sources.audio
             ? new UnMuxVideoSourceDescriptor(sources.video, sources.audio)
             : new VideoSourceDescriptor(sources.video),
         live: null,
         rating: meta.imdbRating !== null ? new RatingScaler(meta.imdbRating / 10) : null,
-        subtitles: subtitles
+        subtitles: subtitles,
+        getContentRecommendations: function () {
+            return new ContentPager(parseRecommendations(page), false);
+        }
     });
 };
+
+/** The "watch more" list on an item page (no extra request). */
+function parseRecommendations(page) {
+    const start = page.indexOf('class="b-sidelist"');
+    return start === -1 ? [] : parseListing(page.substring(start));
+}
+
+/** rezka shows the "Вход" (log in) link only to guests. */
+function isGuestPage(page) {
+    return page.indexOf('class="b-tophead__login"') !== -1;
+}
 
 // ---------------------------------------------------------------------------
 // Video/audio source descriptors
@@ -274,7 +304,9 @@ function buildSeparateSources(results, preferred, duration) {
 
     return {
         video: content.videos.map(function (_, i) { return makeVideoTrack(content, i); }),
-        audio: content.voices.map(function (_, i) { return makeAudioTrack(content, i, 0, i === content.defaultVoice); })
+        audio: content.voices.map(function (_, i) { return makeAudioTrack(content, i, 0, i === content.defaultVoice); }),
+        // Voiceovers of a different cut (camrip, director's cut) can't share this video.
+        excluded: results.filter(function (r) { return group.indexOf(r) === -1; }).map(function (r) { return voiceoverName(r.translator); })
     };
 }
 
@@ -515,7 +547,7 @@ function parseListing(html) {
         const id = matchOne(block, /data-id="(\d+)"/);
         if (!url || !id)
             continue;
-        const link = /<div class="b-content__inline_item-link">\s*<a [^>]*>([\s\S]*?)<\/a>\s*<div>([\s\S]*?)<\/div>/.exec(block);
+        const link = /<div class="b-content__inline_item-link">\s*<a [^>]*>([\s\S]*?)<\/a>\s*<div[^>]*>([\s\S]*?)<\/div>/.exec(block);
         const title = decodeEntities(stripTags(link ? link[1] : ""));
         const infoLine = decodeEntities(stripTags(link ? link[2] : ""));
         const poster = matchOne(block, /<img src="([^"]+)"/);
@@ -915,15 +947,19 @@ function solveAnubis(pageUrl, html, headers) {
     if (algorithm !== "fast" && algorithm !== "slow")
         throw new ScriptException("Unsupported Anubis challenge type: " + algorithm);
     const difficulty = rules.difficulty ?? challenge.difficulty ?? 4;
-    if (difficulty > 6)
-        throw new ScriptException("Anubis challenge too hard to solve in the app (difficulty " + difficulty + ")");
+    // Expected work is 16^difficulty hashes; 5 (~1M) is the most worth doing on a phone.
+    if (difficulty > 5)
+        throw new ScriptException("HDrezka bot protection is set too hard to solve in the app (difficulty " + difficulty + "). Try again later.");
 
     const prefix = "0".repeat(difficulty);
+    const maxAttempts = 16 * Math.pow(16, difficulty);
     const started = Date.now();
     let nonce = 0;
     let hash = utility.sha256String(randomData + nonce);
     while (!hash.startsWith(prefix)) {
         nonce++;
+        if (nonce > maxAttempts)
+            throw new ScriptException("HDrezka bot protection could not be solved. Try again later.");
         hash = utility.sha256String(randomData + nonce);
     }
 
@@ -1018,7 +1054,7 @@ function authorFor(meta) {
         null);
 }
 
-function buildDescription(meta, translators, preferred, separate) {
+function buildDescription(meta, translators, preferred, separate, excluded) {
     const lines = [];
     if (meta.originalTitle)
         lines.push(meta.originalTitle + (meta.year ? ` (${meta.year})` : ""));
@@ -1043,6 +1079,8 @@ function buildDescription(meta, translators, preferred, separate) {
             ? "🔊 Voiceover: ⚙ → Audio. Quality: ⚙ → Video."
             : "🔊 To change the voiceover: ⚙ → tap a 🔊 button → tap a quality row.");
     }
+    if (excluded.length > 0)
+        lines.push(`Different video cut, not in the Audio menu: ${excluded.join(", ")}. Turn off "Separate voiceover and quality menus" to watch them.`);
     if (meta.description)
         lines.push("", meta.description);
     return lines.join("\n");
@@ -1088,4 +1126,3 @@ function utf8Decode(binary) {
     }
 }
 
-log("HDrezka plugin loaded");

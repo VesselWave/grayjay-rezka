@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      # Unit tests, release checks (signature, changelog, config/script agreement) and typecheck.
+      # The live e2e run (bun run e2e) needs rezka credentials and is run locally before a release.
+      - run: bun run check

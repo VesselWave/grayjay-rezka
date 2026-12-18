@@ -5,7 +5,9 @@
   "scripts": {
     "test": "bun test",
     "e2e": "bun test/e2e.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sign": "bun scripts/sign.ts",
+    "check": "bun test && tsc --noEmit"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

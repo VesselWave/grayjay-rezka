@@ -1,6 +1,6 @@
 {
     "name": "HDrezka",
-    "description": "Films and series from HDrezka (rezka.ag) with every quality and voiceover. Log in to unlock streams in geo-blocked regions and premium qualities.",
+    "description": "Films and series from HDrezka (rezka.ag): every quality up to 4K, independent voiceover and quality menus, subtitles. Log in to unlock streams in geo-blocked regions.",
     "author": "VesselWave",
     "authorUrl": "https://github.com/VesselWave",
     "platformUrl": "https://rezka.ag",
@@ -8,7 +8,7 @@
     "repositoryUrl": "https://github.com/VesselWave/grayjay-rezka",
     "scriptUrl": "./RezkaScript.js",
     "iconUrl": "./RezkaIcon.png",
-    "version": 5,
+    "version": 6,
     "id": "c075d0dd-9f7a-42dd-9d88-4a6a4858d493",
     "packages": [
         "Http",
@@ -91,5 +91,16 @@
                 "hdrezka.sh"
             ]
         }
-    ]
+    ],
+    "changelog": {
+        "6": [
+            "Beta: separate Video (quality) and Audio (voiceover) menus; switching one keeps the other",
+            "Recovers from unreachable CDN servers by switching only the failing track",
+            "Search suggestions and a Recommended tab",
+            "Asks to log in again when the HDrezka session has expired",
+            "New icon; signed script"
+        ]
+    },
+    "scriptPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsxYwobPLmTxtjmuFCh5pN7pC/wfZdo0PBP8EvCeo8PS1CymxKu0wMlJIOrHwe/8vQLj0u7MPahBW8rodwa/jwMnh9qK7tnlFyQQf8JeGnwngOPiAT7SipnAbJw8UNyGZTkRPNWiBQub4qmOd1sDIl62Xz+37DSGQpLjbd6BSB1PHQiwqxoZ23SE7uapcJjI/h9mi4ZYWXDmB3/Hlgdsn89NZOK+izDu0ryw+vGljRfEelkQYJBtSUfeoPaL2Y2tpX8mCI2T4hNlT5cvqAKHcuAyVXxvSmirwRtoWPURUFTm48K25JkyHez7tqZTEu/+Y8rShA81YTlE+lWJcdWemGQIDAQAB",
+    "scriptSignature": "MhY3FGNlNh31I7kPMyicxmmm5lFovk3gsSE+eniiGoBMu7Cn+zAnh3GKSSK8dIBll97gioUO6CI+SlhnGLMGweiYhnYUZHbJQNv3/UXRyGkhQIJ3h7XJyIThM/I8GX95eky/6PWswg2iS806OH9KITrEhqZKYGjoPP1wQ3HdgktHpfOA35AtXS0jJu2Wh8JS80vdM2izcLHC4n0tfLqWSoyAhh5fSenEU8mAubbp+ohQlgXpr8ca43VvU+zL3psWTNOxgjoga+asvpEjMUaxdF68Z3/lWIWYteg06jWj/RxXQdM4PNuo9O+SdrFHkOmzLp9jDSg/Nix1lF5zDvHcXg=="
 }

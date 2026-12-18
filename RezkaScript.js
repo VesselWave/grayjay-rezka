@@ -1,0 +1,833 @@
+/*
+ * HDrezka source for Grayjay.
+ *
+ * Films are returned as PlatformVideo. Series are returned as PlatformPlaylist
+ * (one entry per episode); episode URLs carry the season and episode in the
+ * fragment, e.g. ".../12345-name.html#s=1&e=3".
+ *
+ * Voiceovers ("translators") are exposed through Grayjay's per-source
+ * `language` field: every video source carries the translator name as its
+ * language, so the quality picker shows a translator button row with that
+ * translator's qualities underneath. The preferred translator is flagged
+ * `original: true`, which makes Grayjay pick it by default.
+ */
+
+const PLATFORM = "HDrezka";
+
+// Must stay in sync with the "Mirror" dropdown options in RezkaConfig.json.
+const MIRRORS = [
+    "https://rezka.ag",
+    "https://hdrezka.me",
+    "https://hdrezka.website",
+    "https://rezka-ua.tv",
+    "https://hdrezka.kim",
+    "https://hdrezka.sh"
+];
+
+// Every host whose item pages this plugin accepts (mirrors plus historical domains).
+const KNOWN_HOSTS = [
+    "rezka.ag", "hdrezka.ag", "hdrezka.me", "hdrezka.website", "rezka-ua.tv",
+    "hdrezka.kim", "hdrezka.sh", "hdrezka.ac", "hdrezka.co", "hdrezka.cm",
+    "rezka.fi", "standby-rezka.tv", "hdrezka.re", "hdrezka.tv"
+];
+
+// Anubis (the bot wall in front of rezka) only challenges browser-like
+// user agents, so requests identify as a plain HTTP client.
+const USER_AGENT = "Grayjay/1.0 (Rezka plugin)";
+
+// Must stay in sync with the "Preferred voiceover" dropdown options.
+const TRANSLATOR_PREF = { SITE_DEFAULT: 0, ORIGINAL: 1, UKRAINIAN: 2, DUBBING: 3 };
+
+// Must stay in sync with the "Home feed" dropdown options.
+const HOME_FEEDS = [
+    { path: "/films/", filter: "watching" },
+    { path: "/films/", filter: "popular" },
+    { path: "/films/", filter: "last" },
+    { path: "/new/", filter: "" }
+];
+
+// Resolution metadata per rezka quality label. "1080p Ultra" is the same
+// resolution as "1080p" at a higher bitrate; it gets one extra pixel row so
+// Grayjay's "simplify sources" de-duplication (which groups by pixel count
+// and language) keeps both entries in the quality picker.
+const QUALITIES = {
+    "240p": [426, 240],
+    "360p": [640, 360],
+    "480p": [854, 480],
+    "720p": [1280, 720],
+    "1080p": [1920, 1080],
+    "1080p Ultra": [1920, 1081],
+    "2K": [2560, 1440],
+    "4K": [3840, 2160]
+};
+
+const ITEM_PATH_REGEX = /^\/(films|series|cartoons|animation|show)\/[^/]+\/(\d+)-[^/]*\.html$/;
+
+let config = {};
+let settings = {};
+
+source.enable = function (conf, sett, savedState) {
+    config = conf ?? {};
+    settings = sett ?? {};
+};
+
+source.getHome = function (continuationToken) {
+    const feed = HOME_FEEDS[settingIndex("homeFeed", 0, HOME_FEEDS.length)];
+    return new ListingPager(function (page) {
+        const pagePath = page > 1 ? `${feed.path}page/${page}/` : feed.path;
+        return baseUrl() + pagePath + (feed.filter ? `?filter=${feed.filter}` : "");
+    });
+};
+
+source.searchSuggestions = function (query) {
+    return [];
+};
+
+source.getSearchCapabilities = function () {
+    return { types: [Type.Feed.Mixed], sorts: [], filters: [] };
+};
+
+source.search = function (query, type, order, filters, continuationToken) {
+    return new ListingPager(function (page) {
+        let url = `${baseUrl()}/search/?do=search&subaction=search&q=${encodeURIComponent(query)}`;
+        if (page > 1)
+            url += `&page=${page}`;
+        return url;
+    });
+};
+
+source.isChannelUrl = function (url) {
+    return false;
+};
+
+source.getChannel = function (url) {
+    throw new ScriptException("HDrezka has no channels");
+};
+
+source.getChannelContents = function (url, type, order, filters, continuationToken) {
+    return new ContentPager([], false);
+};
+
+source.isContentDetailsUrl = function (url) {
+    return parseItemUrl(url) !== null;
+};
+
+source.isPlaylistUrl = function (url) {
+    const item = parseItemUrl(url);
+    return item !== null && item.episode === null && (item.category === "series" || item.seriesHint);
+};
+
+source.getPlaylist = function (url) {
+    const item = parseItemUrl(url);
+    if (!item)
+        throw new ScriptException("Not an HDrezka URL: " + url);
+    const page = fetchItemPage(item.pageUrl);
+    const meta = parseMeta(page, item);
+    const episodes = parseEpisodes(page);
+    const videos = episodes.map(function (ep) {
+        return new PlatformVideo({
+            id: new PlatformID(PLATFORM, `${meta.id}-s${ep.season}e${ep.episode}`, config.id),
+            name: `${meta.title} — S${ep.season}E${ep.episode}${ep.name ? " · " + ep.name : ""}`,
+            thumbnails: thumbnailsFor(meta.poster),
+            author: authorFor(meta),
+            uploadDate: meta.uploadDate,
+            duration: meta.duration,
+            viewCount: -1,
+            url: `${item.pageUrl}#s=${ep.season}&e=${ep.episode}`,
+            isLive: false
+        });
+    });
+    return new PlatformPlaylistDetails({
+        id: new PlatformID(PLATFORM, meta.id, config.id),
+        name: meta.title,
+        thumbnails: thumbnailsFor(meta.poster),
+        author: authorFor(meta),
+        datetime: meta.uploadDate,
+        url: item.pageUrl,
+        videoCount: videos.length,
+        thumbnail: meta.poster,
+        contents: new VideoPager(videos, false)
+    });
+};
+
+source.getContentDetails = function (url) {
+    const item = parseItemUrl(url);
+    if (!item)
+        throw new ScriptException("Not an HDrezka URL: " + url);
+    const page = fetchItemPage(item.pageUrl);
+    const meta = parseMeta(page, item);
+    const init = parsePlayerInit(page);
+    if (!init)
+        throw new UnavailableException("This HDrezka page has no player (trailer-only or removed title).");
+
+    let season = null;
+    let episode = null;
+    if (init.isSeries) {
+        season = item.season ?? init.season;
+        episode = item.episode ?? init.episode;
+    }
+
+    const translators = parseTranslators(page, init, meta);
+    const preferred = pickPreferredTranslator(translators, init.translatorId);
+    const wanted = settingBool("loadAllTranslators", true)
+        ? [preferred].concat(translators.filter(function (t) { return t !== preferred; }))
+        : [preferred];
+
+    const results = fetchStreams(meta.id, wanted, init, season, episode);
+
+    const videoSources = [];
+    const subtitles = [];
+    const seenSubtitles = {};
+    for (const result of results) {
+        const isPreferred = result.translator === preferred;
+        for (const stream of result.streams) {
+            const dims = QUALITIES[stream.quality] ?? guessDimensions(stream.quality);
+            videoSources.push(new VideoUrlSource({
+                width: dims[0],
+                height: dims[1],
+                container: "video/mp4",
+                codec: "",
+                name: `${stream.quality} · ${result.translator.name}`,
+                bitrate: 0,
+                duration: meta.duration,
+                url: stream.url,
+                language: result.translator.name,
+                original: isPreferred
+            }));
+        }
+        for (const sub of result.subtitles) {
+            if (seenSubtitles[sub.url])
+                continue;
+            seenSubtitles[sub.url] = true;
+            subtitles.push({
+                name: `${sub.name} (${result.translator.name})`,
+                url: sub.url,
+                format: "text/vtt",
+                language: sub.language || undefined
+            });
+        }
+    }
+
+    if (videoSources.length === 0) {
+        const blocked = page.includes("b-player__restricted");
+        if (!bridge.isLoggedIn())
+            throw new ScriptLoginRequiredException(blocked
+                ? "HDrezka blocks this video in your region for guests. Log in to the HDrezka source to watch it."
+                : "HDrezka returned no streams for guests. Log in to the HDrezka source and try again.");
+        throw new UnavailableException(blocked
+            ? "HDrezka blocks this video in your region."
+            : "HDrezka returned no playable streams for this title.");
+    }
+
+    const name = init.isSeries ? `${meta.title} — S${season}E${episode}` : meta.title;
+    const idValue = init.isSeries ? `${meta.id}-s${season}e${episode}` : meta.id;
+    const detailsUrl = init.isSeries ? `${item.pageUrl}#s=${season}&e=${episode}` : item.pageUrl;
+
+    return new PlatformVideoDetails({
+        id: new PlatformID(PLATFORM, idValue, config.id),
+        name: name,
+        thumbnails: thumbnailsFor(meta.poster),
+        author: authorFor(meta),
+        uploadDate: meta.uploadDate,
+        duration: meta.duration,
+        viewCount: -1,
+        url: detailsUrl,
+        shareUrl: detailsUrl,
+        isLive: false,
+        description: buildDescription(meta, translators, preferred),
+        video: new VideoSourceDescriptor(videoSources),
+        live: null,
+        rating: meta.imdbRating !== null ? new RatingScaler(meta.imdbRating / 10) : null,
+        subtitles: subtitles
+    });
+};
+
+// ---------------------------------------------------------------------------
+// Listing pages (home + search)
+// ---------------------------------------------------------------------------
+
+class ListingPager extends ContentPager {
+    constructor(pageUrlFor, page) {
+        const current = page ?? 1;
+        const html = fetchHtml(pageUrlFor(current));
+        super(parseListing(html), hasNextPage(html));
+        this.pageUrlFor = pageUrlFor;
+        this.page = current;
+    }
+
+    nextPage() {
+        this.page += 1;
+        const html = fetchHtml(this.pageUrlFor(this.page));
+        this.results = parseListing(html);
+        this.hasMore = this.results.length > 0 && hasNextPage(html);
+        return this;
+    }
+}
+
+function parseListing(html) {
+    const results = [];
+    const blocks = html.split('<div class="b-content__inline_item"').slice(1);
+    for (const block of blocks) {
+        const url = matchOne(block, /data-url="([^"]+)"/);
+        const id = matchOne(block, /data-id="(\d+)"/);
+        if (!url || !id)
+            continue;
+        const link = /<div class="b-content__inline_item-link">\s*<a [^>]*>([\s\S]*?)<\/a>\s*<div>([\s\S]*?)<\/div>/.exec(block);
+        const title = decodeEntities(stripTags(link ? link[1] : ""));
+        const infoLine = decodeEntities(stripTags(link ? link[2] : ""));
+        const poster = matchOne(block, /<img src="([^"]+)"/);
+        const category = matchOne(block, /<span class="cat ([a-z]+)">/) ?? "";
+        const episodeInfo = decodeEntities(stripTags(matchOne(block, /<span class="info">([\s\S]*?)<\/span>/) ?? ""));
+        const year = parseInt(matchOne(infoLine, /^(\d{4})/) ?? "", 10);
+        const uploadDate = isNaN(year) ? 0 : Date.UTC(year, 0, 1) / 1000;
+        const author = new PlatformAuthorLink(
+            new PlatformID(PLATFORM, "hdrezka", config.id),
+            infoLine || PLATFORM,
+            baseUrl() + "/",
+            null);
+        const isSeries = category === "series" || episodeInfo.length > 0;
+        const localUrl = rebaseUrl(url);
+
+        if (isSeries) {
+            results.push(new PlatformPlaylist({
+                id: new PlatformID(PLATFORM, id, config.id),
+                name: episodeInfo ? `${title} (${episodeInfo})` : title,
+                thumbnails: thumbnailsFor(poster),
+                author: author,
+                datetime: uploadDate,
+                // The fragment marks the URL as a series for isPlaylistUrl,
+                // because cartoons/anime paths are shared by films and series.
+                url: localUrl + "#series",
+                videoCount: -1,
+                thumbnail: poster
+            }));
+        } else {
+            results.push(new PlatformVideo({
+                id: new PlatformID(PLATFORM, id, config.id),
+                name: title,
+                thumbnails: thumbnailsFor(poster),
+                author: author,
+                uploadDate: uploadDate,
+                duration: -1,
+                viewCount: -1,
+                url: localUrl,
+                isLive: false
+            }));
+        }
+    }
+    return results;
+}
+
+function hasNextPage(html) {
+    return /<a [^>]*href="[^"]*"[^>]*>\s*<span class="b-navigation__next/.test(html);
+}
+
+// ---------------------------------------------------------------------------
+// Item pages
+// ---------------------------------------------------------------------------
+
+function parseItemUrl(url) {
+    if (typeof url !== "string")
+        return null;
+    const match = /^https?:\/\/(?:www\.)?([^/#?]+)(\/[^#?]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(url.trim());
+    if (!match)
+        return null;
+    const host = match[1].toLowerCase();
+    if (KNOWN_HOSTS.indexOf(host) === -1)
+        return null;
+    const pathMatch = ITEM_PATH_REGEX.exec(match[2]);
+    if (!pathMatch)
+        return null;
+    const fragment = match[3] ?? "";
+    const season = parseInt(matchOne(fragment, /(?:^|&)s=(\d+)/) ?? "", 10);
+    const episode = parseInt(matchOne(fragment, /(?:^|&)e=(\d+)/) ?? "", 10);
+    return {
+        pageUrl: baseUrl() + match[2],
+        category: pathMatch[1],
+        id: pathMatch[2],
+        season: isNaN(season) ? null : season,
+        episode: isNaN(episode) ? null : episode,
+        seriesHint: /(?:^|&)series(?:&|$)/.test(fragment)
+    };
+}
+
+function fetchItemPage(pageUrl) {
+    return fetchHtml(pageUrl);
+}
+
+function parseMeta(html, item) {
+    const title = decodeEntities(stripTags(matchOne(html, /<h1 itemprop="name">([\s\S]*?)<\/h1>/) ?? "")) || "HDrezka";
+    const originalTitle = decodeEntities(stripTags(matchOne(html, /<div class="b-post__origtitle"[^>]*>([\s\S]*?)<\/div>/) ?? ""));
+    const poster = matchOne(html, /<div class="b-sidecover">\s*<a href="([^"]+)"/)
+        ?? matchOne(html, /<meta property="og:image" content="([^"]+)"/);
+    const description = decodeEntities(stripTags(matchOne(html, /<div class="b-post__description_text">([\s\S]*?)<\/div>/) ?? "")).trim();
+    const imdb = parseFloat(matchOne(html, /b-post__info_rates imdb">[\s\S]*?<span class="bold">([\d.]+)<\/span>/) ?? "");
+    const imdbVotes = matchOne(html, /b-post__info_rates imdb">[\s\S]*?<span class="bold">[\d.]+<\/span>\s*<i>\(([^)]*)\)<\/i>/);
+    const kp = parseFloat(matchOne(html, /b-post__info_rates kp">[\s\S]*?<span class="bold">([\d.]+)<\/span>/) ?? "");
+    const siteRating = parseFloat(matchOne(html, /<span itemprop="average">([\d.]+)<\/span>/) ?? "");
+    const year = parseInt(matchOne(html, /href="[^"]*\/year\/(\d{4})\/"/) ?? "", 10);
+    const minutes = parseInt(matchOne(html, /itemprop="duration">\s*(\d+)/) ?? "", 10);
+    const director = decodeEntities(stripTags(matchOne(html, /itemprop="director"[\s\S]*?<span itemprop="name">([\s\S]*?)<\/span>/) ?? ""));
+    const directorUrl = matchOne(html, /itemprop="director"[\s\S]*?<a href="([^"]+)"/);
+    const country = decodeEntities(stripTags(matchOne(html, /<h2>Страна<\/h2>:<\/td>\s*<td>([\s\S]*?)<\/td>/) ?? ""));
+    const genres = decodeEntities(stripTags(matchOne(html, /<h2>Жанр<\/h2>:<\/td>\s*<td>([\s\S]*?)<\/td>/) ?? ""));
+    const translatorLine = decodeEntities(stripTags(matchOne(html, /<h2>В переводе<\/h2>:<\/td>\s*<td>([\s\S]*?)<\/td>/) ?? ""));
+
+    return {
+        id: item.id,
+        title: title,
+        originalTitle: originalTitle,
+        poster: poster,
+        description: description,
+        imdbRating: isNaN(imdb) ? null : imdb,
+        imdbVotes: imdbVotes,
+        kpRating: isNaN(kp) ? null : kp,
+        siteRating: isNaN(siteRating) ? null : siteRating,
+        year: isNaN(year) ? null : year,
+        uploadDate: isNaN(year) ? 0 : Date.UTC(year, 0, 1) / 1000,
+        duration: isNaN(minutes) ? 0 : minutes * 60,
+        director: director,
+        directorUrl: directorUrl ? rebaseUrl(absoluteUrl(directorUrl)) : null,
+        country: country,
+        genres: genres,
+        translatorLine: translatorLine
+    };
+}
+
+/**
+ * Reads the inline player bootstrap call:
+ *   initCDNMoviesEvents(id, translatorId, camrip, ads, director, host, ..., {streams...})
+ *   initCDNSeriesEvents(id, translatorId, season, episode, ..., host, ..., {streams...})
+ */
+function parsePlayerInit(html) {
+    const match = /sof\.tv\.(initCDNMoviesEvents|initCDNSeriesEvents)\(([^{]*?)(\{[\s\S]*?\})\);/.exec(html)
+        ?? /(initCDNMoviesEvents|initCDNSeriesEvents)\(([^{]*?)(\{[\s\S]*?\})\);/.exec(html);
+    if (!match)
+        return null;
+    const args = match[2].split(",").map(function (a) { return a.trim().replace(/^'|'$/g, ""); });
+    let options = {};
+    try {
+        options = JSON.parse(match[3]);
+    } catch (e) {
+        log("HDrezka: could not parse player options: " + e);
+    }
+    const isSeries = match[1] === "initCDNSeriesEvents";
+    return {
+        isSeries: isSeries,
+        id: args[0],
+        translatorId: args[1],
+        isCamrip: isSeries ? "0" : (args[2] || "0"),
+        isAds: isSeries ? "0" : (args[3] || "0"),
+        isDirector: isSeries ? "0" : (args[4] || "0"),
+        season: isSeries ? parseInt(args[2], 10) || 1 : null,
+        episode: isSeries ? parseInt(args[3], 10) || 1 : null,
+        streams: typeof options.streams === "string" ? options.streams : null,
+        subtitle: options.subtitle,
+        subtitleLanguages: options.subtitle_lns
+    };
+}
+
+function parseTranslators(html, init, meta) {
+    const translators = [];
+    const list = matchOne(html, /<ul id="translators-list"[^>]*>([\s\S]*?)<\/ul>/);
+    if (list) {
+        const itemRegex = /<li ([^>]*)>([\s\S]*?)<\/li>/g;
+        let m;
+        while ((m = itemRegex.exec(list)) !== null) {
+            const attrs = m[1];
+            const id = matchOne(attrs, /data-translator_id="(\d+)"/);
+            if (!id)
+                continue;
+            const title = decodeEntities(matchOne(attrs, /title="([^"]*)"/) ?? stripTags(m[2])).trim();
+            const flag = matchOne(m[2], /<img [^>]*title="([^"]+)"/);
+            translators.push({
+                id: id,
+                name: flag && title.indexOf(flag) === -1 ? `${title} (${flag})` : title,
+                language: flag ?? "",
+                isCamrip: matchOne(attrs, /data-camrip="(\d)"/) ?? "0",
+                isAds: matchOne(attrs, /data-ads="(\d)"/) ?? "0",
+                isDirector: matchOne(attrs, /data-director="(\d)"/) ?? "0",
+                isPremium: /b-prem_translator/.test(attrs)
+            });
+        }
+    }
+    if (translators.length === 0) {
+        translators.push({
+            id: init.translatorId,
+            name: meta.translatorLine || "Default",
+            language: "",
+            isCamrip: init.isCamrip,
+            isAds: init.isAds,
+            isDirector: init.isDirector,
+            isPremium: false
+        });
+    }
+    return translators;
+}
+
+function pickPreferredTranslator(translators, siteDefaultId) {
+    const siteDefault = translators.find(function (t) { return t.id === siteDefaultId; }) ?? translators[0];
+    const pref = settingIndex("preferredTranslator", TRANSLATOR_PREF.SITE_DEFAULT, 4);
+    let match = null;
+    if (pref === TRANSLATOR_PREF.ORIGINAL)
+        match = translators.find(function (t) { return /оригинал|original/i.test(t.name); });
+    else if (pref === TRANSLATOR_PREF.UKRAINIAN)
+        match = translators.find(function (t) { return /украин|україн|ukrain/i.test(t.name + " " + t.language); });
+    else if (pref === TRANSLATOR_PREF.DUBBING)
+        match = translators.find(function (t) { return /дубляж|dubbing/i.test(t.name); });
+    return match ?? siteDefault;
+}
+
+function parseEpisodes(html) {
+    const episodes = [];
+    const container = matchOne(html, /<div id="simple-episodes-tabs">([\s\S]*?)<\/div>/) ?? html;
+    const itemRegex = /<li class="b-simple_episode__item[^"]*"([^>]*)>([\s\S]*?)<\/li>/g;
+    let m;
+    while ((m = itemRegex.exec(container)) !== null) {
+        const season = parseInt(matchOne(m[1], /data-season_id="(\d+)"/) ?? "", 10);
+        const episode = parseInt(matchOne(m[1], /data-episode_id="(\d+)"/) ?? "", 10);
+        if (isNaN(season) || isNaN(episode))
+            continue;
+        episodes.push({ season: season, episode: episode, name: decodeEntities(stripTags(m[2])).trim() });
+    }
+    return episodes;
+}
+
+// ---------------------------------------------------------------------------
+// Streams
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns [{ translator, streams: [{quality, url}], subtitles: [{name, url, language}] }]
+ * for every translator that has playable streams.
+ */
+function fetchStreams(id, translators, init, season, episode) {
+    const results = [];
+    const pending = [];
+    for (const translator of translators) {
+        const isPageDefault = translator.id === init.translatorId
+            && init.streams
+            && (!init.isSeries || (season === init.season && episode === init.episode));
+        if (isPageDefault)
+            results.push(buildStreamResult(translator, init.streams, init.subtitle, init.subtitleLanguages));
+        else
+            pending.push(translator);
+    }
+
+    if (pending.length > 0) {
+        const batch = http.batch();
+        for (const translator of pending) {
+            const form = init.isSeries
+                ? { id: id, translator_id: translator.id, season: season, episode: episode, action: "get_stream" }
+                : {
+                    id: id, translator_id: translator.id, is_camrip: translator.isCamrip,
+                    is_ads: translator.isAds, is_director: translator.isDirector, action: "get_movie"
+                };
+            batch.POST(`${baseUrl()}/ajax/get_cdn_series/?t=${Date.now()}`, encodeForm(form), ajaxHeaders(), true);
+        }
+        const responses = batch.execute();
+        for (let i = 0; i < pending.length; i++) {
+            const response = responses[i];
+            if (!response || !response.isOk)
+                continue;
+            let data;
+            try {
+                data = JSON.parse(response.body);
+            } catch (e) {
+                continue;
+            }
+            if (!data || !data.success || typeof data.url !== "string" || !data.url)
+                continue;
+            results.push(buildStreamResult(pending[i], data.url, data.subtitle, data.subtitle_lns));
+        }
+    }
+
+    // Keep the requested translator order (preferred first).
+    results.sort(function (a, b) { return translators.indexOf(a.translator) - translators.indexOf(b.translator); });
+    return results.filter(function (r) { return r.streams.length > 0; });
+}
+
+function buildStreamResult(translator, streamsString, subtitleString, subtitleLanguages) {
+    return {
+        translator: translator,
+        streams: parseStreams(decodeStreams(streamsString)),
+        subtitles: parseSubtitles(subtitleString, subtitleLanguages)
+    };
+}
+
+/**
+ * rezka obfuscates stream lists as "#h" + base64 with "//_//" separators and
+ * base64-encoded junk made of the characters @ # ! ^ $ (2-3 chars each)
+ * spliced in. Plain lists start with "[".
+ */
+function decodeStreams(data) {
+    if (typeof data !== "string" || data.length === 0)
+        return "";
+    if (!data.startsWith("#"))
+        return data;
+    let cleaned = data.substring(2).split("//_//").join("");
+    for (const junk of streamJunkTokens())
+        cleaned = cleaned.split(junk).join("");
+    const padded = cleaned + "===".slice((cleaned.length + 3) % 4);
+    return utf8Decode(atob(padded));
+}
+
+let _streamJunkTokens = null;
+function streamJunkTokens() {
+    if (_streamJunkTokens)
+        return _streamJunkTokens;
+    const chars = ["@", "#", "!", "^", "$"];
+    const tokens = [];
+    for (const a of chars)
+        for (const b of chars) {
+            tokens.push(btoa(a + b));
+            for (const c of chars)
+                tokens.push(btoa(a + b + c));
+        }
+    // Longer tokens first so a 2-char token never eats part of a 3-char one.
+    tokens.sort(function (x, y) { return y.length - x.length; });
+    _streamJunkTokens = tokens;
+    return tokens;
+}
+
+/** "[360p]url1 or url2,[480p]url3 or url4" -> [{quality, url}] preferring direct MP4. */
+function parseStreams(decoded) {
+    const streams = [];
+    if (!decoded)
+        return streams;
+    for (const part of decoded.split(/,(?=\[)/)) {
+        const m = /^\[([^\]]+)\]([\s\S]*)$/.exec(part.trim());
+        if (!m)
+            continue;
+        const quality = stripTags(m[1]).trim();
+        const urls = m[2].split(" or ").map(function (u) { return u.trim(); }).filter(function (u) { return /^https?:\/\//.test(u); });
+        const mp4 = urls.filter(function (u) { return !/:hls:manifest\.m3u8$/.test(u); });
+        const url = mp4[0] ?? null;
+        if (url)
+            streams.push({ quality: quality, url: url });
+    }
+    return streams;
+}
+
+/** "[Русский]https://...vtt,[English]https://...vtt" -> [{name, url, language}] */
+function parseSubtitles(subtitleString, languages) {
+    const subtitles = [];
+    if (typeof subtitleString !== "string" || !subtitleString)
+        return subtitles;
+    for (const part of subtitleString.split(/,(?=\[)/)) {
+        const m = /^\[([^\]]+)\](https?:\/\/\S+)$/.exec(part.trim());
+        if (!m)
+            continue;
+        const language = languages && typeof languages === "object" ? (languages[m[1]] ?? "") : "";
+        subtitles.push({ name: m[1], url: m[2], language: language });
+    }
+    return subtitles;
+}
+
+function guessDimensions(quality) {
+    const height = parseInt(matchOne(quality, /(\d{3,4})p/) ?? "", 10);
+    if (isNaN(height))
+        return [0, 0];
+    return [Math.round(height * 16 / 9), height];
+}
+
+// ---------------------------------------------------------------------------
+// HTTP + Anubis
+// ---------------------------------------------------------------------------
+
+function fetchHtml(url) {
+    let response = http.GET(url, pageHeaders(), true);
+    if (response.isOk && isAnubisChallenge(response.body)) {
+        solveAnubis(url, response.body, pageHeaders());
+        response = http.GET(url, pageHeaders(), true);
+    }
+    if (!response.isOk)
+        throw new ScriptException(`HDrezka request failed (${response.code}): ${url}`);
+    if (isAnubisChallenge(response.body))
+        throw new ScriptException("HDrezka bot protection (Anubis) could not be passed.");
+    return response.body;
+}
+
+function isAnubisChallenge(body) {
+    return typeof body === "string" && body.indexOf('id="anubis_challenge"') !== -1;
+}
+
+/**
+ * Solves an Anubis proof-of-work challenge: find a nonce such that
+ * sha256(randomData + nonce) starts with `difficulty` zero hex digits, then
+ * hand it to the pass-challenge endpoint, which sets the auth cookie on the
+ * client that made the request.
+ */
+function solveAnubis(pageUrl, html, headers) {
+    const raw = matchOne(html, /<script id="anubis_challenge" type="application\/json">([\s\S]*?)<\/script>/);
+    if (!raw)
+        throw new ScriptException("Anubis challenge page without challenge data");
+    const data = JSON.parse(raw);
+    const challenge = data.challenge;
+    const randomData = typeof challenge === "string" ? challenge : challenge.randomData;
+    const challengeId = typeof challenge === "string" ? null : challenge.id;
+    const rules = data.rules ?? {};
+    const algorithm = rules.algorithm ?? "fast";
+    if (algorithm !== "fast" && algorithm !== "slow")
+        throw new ScriptException("Unsupported Anubis challenge type: " + algorithm);
+    const difficulty = rules.difficulty ?? challenge.difficulty ?? 4;
+    if (difficulty > 6)
+        throw new ScriptException("Anubis challenge too hard to solve in the app (difficulty " + difficulty + ")");
+
+    const prefix = "0".repeat(difficulty);
+    const started = Date.now();
+    let nonce = 0;
+    let hash = utility.sha256String(randomData + nonce);
+    while (!hash.startsWith(prefix)) {
+        nonce++;
+        hash = utility.sha256String(randomData + nonce);
+    }
+
+    const basePrefix = parseJsonScript(html, "anubis_base_prefix") ?? "";
+    const origin = matchOne(pageUrl, /^(https?:\/\/[^/]+)/);
+    const redir = pageUrl.substring(origin.length) || "/";
+    let passUrl = `${origin}${basePrefix}/.within.website/x/cmd/anubis/api/pass-challenge`
+        + `?response=${hash}&nonce=${nonce}&redir=${encodeURIComponent(redir)}&elapsedTime=${Date.now() - started}`;
+    if (challengeId)
+        passUrl += `&id=${encodeURIComponent(challengeId)}`;
+    http.GET(passUrl, headers, true);
+}
+
+function parseJsonScript(html, id) {
+    const raw = matchOne(html, new RegExp(`<script id="${id}" type="application/json">([\\s\\S]*?)</script>`));
+    if (raw === null)
+        return null;
+    try {
+        return JSON.parse(raw);
+    } catch (e) {
+        return null;
+    }
+}
+
+function pageHeaders() {
+    return {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8"
+    };
+}
+
+function ajaxHeaders() {
+    return {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "X-Requested-With": "XMLHttpRequest",
+        "Origin": baseUrl(),
+        "Referer": baseUrl() + "/"
+    };
+}
+
+function encodeForm(form) {
+    return Object.keys(form).map(function (k) {
+        return encodeURIComponent(k) + "=" + encodeURIComponent(String(form[k]));
+    }).join("&");
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function baseUrl() {
+    return MIRRORS[settingIndex("mirror", 0, MIRRORS.length)];
+}
+
+function rebaseUrl(url) {
+    const m = /^https?:\/\/[^/]+(\/.*)$/.exec(url);
+    return m ? baseUrl() + m[1] : url;
+}
+
+function absoluteUrl(url) {
+    return url.startsWith("/") ? baseUrl() + url : url;
+}
+
+function settingIndex(name, fallback, count) {
+    const value = parseInt(settings?.[name], 10);
+    if (isNaN(value) || value < 0 || value >= count)
+        return fallback;
+    return value;
+}
+
+function settingBool(name, fallback) {
+    const value = settings?.[name];
+    if (value === true || value === "true")
+        return true;
+    if (value === false || value === "false")
+        return false;
+    return fallback;
+}
+
+function thumbnailsFor(url) {
+    return new Thumbnails(url ? [new Thumbnail(url, 720)] : []);
+}
+
+function authorFor(meta) {
+    return new PlatformAuthorLink(
+        new PlatformID(PLATFORM, meta.director || "hdrezka", config.id),
+        meta.director || PLATFORM,
+        meta.directorUrl || baseUrl() + "/",
+        null);
+}
+
+function buildDescription(meta, translators, preferred) {
+    const lines = [];
+    if (meta.originalTitle)
+        lines.push(meta.originalTitle + (meta.year ? ` (${meta.year})` : ""));
+    else if (meta.year)
+        lines.push(String(meta.year));
+    const ratings = [];
+    if (meta.imdbRating !== null)
+        ratings.push(`IMDb ${meta.imdbRating}${meta.imdbVotes ? ` (${meta.imdbVotes})` : ""}`);
+    if (meta.kpRating !== null)
+        ratings.push(`Кинопоиск ${meta.kpRating}`);
+    if (meta.siteRating !== null)
+        ratings.push(`HDrezka ${meta.siteRating}`);
+    if (ratings.length)
+        lines.push(ratings.join(" · "));
+    if (meta.country)
+        lines.push(meta.country + (meta.genres ? " · " + meta.genres : ""));
+    if (meta.director)
+        lines.push("Режиссер: " + meta.director);
+    if (translators.length > 1)
+        lines.push("Озвучки: " + translators.map(function (t) { return t === preferred ? `${t.name} ✓` : t.name; }).join(", "));
+    if (meta.description)
+        lines.push("", meta.description);
+    return lines.join("\n");
+}
+
+function matchOne(text, regex) {
+    if (typeof text !== "string")
+        return null;
+    const m = regex.exec(text);
+    return m ? m[1] : null;
+}
+
+function stripTags(html) {
+    return String(html).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function decodeEntities(text) {
+    return String(text)
+        .replace(/&nbsp;/g, " ")
+        .replace(/&quot;/g, '"')
+        .replace(/&#0?39;|&apos;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&#(\d+);/g, function (_, code) { return String.fromCharCode(parseInt(code, 10)); })
+        .replace(/&amp;/g, "&");
+}
+
+function utf8Decode(binary) {
+    try {
+        return decodeURIComponent(escape(binary));
+    } catch (e) {
+        return binary;
+    }
+}
+
+log("HDrezka plugin loaded");

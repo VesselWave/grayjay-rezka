@@ -1,0 +1,68 @@
+{
+    "name": "HDrezka",
+    "description": "Films and series from HDrezka (rezka.ag) with every quality and voiceover. Log in to unlock streams in geo-blocked regions and premium qualities.",
+    "author": "VesselWave",
+    "authorUrl": "https://github.com/VesselWave",
+    "platformUrl": "https://rezka.ag",
+    "sourceUrl": "https://raw.githubusercontent.com/VesselWave/grayjay-rezka/main/RezkaConfig.json",
+    "repositoryUrl": "https://github.com/VesselWave/grayjay-rezka",
+    "scriptUrl": "./RezkaScript.js",
+    "iconUrl": "./RezkaIcon.png",
+    "version": 1,
+    "id": "c075d0dd-9f7a-42dd-9d88-4a6a4858d493",
+    "packages": ["Http", "Utilities"],
+    "allowEval": false,
+    "allowUrls": [
+        "rezka.ag",
+        "hdrezka.ag",
+        "hdrezka.me",
+        "hdrezka.website",
+        "rezka-ua.tv",
+        "hdrezka.kim",
+        "hdrezka.sh",
+        "hdrezka.ac",
+        ".hdrezka.ac",
+        ".voidboost.one",
+        ".voidboost.cc",
+        ".voidboost.com",
+        ".voidviral.org"
+    ],
+    "authentication": {
+        "loginUrl": "https://rezka.ag/login/",
+        "cookiesToFind": ["dle_user_id", "dle_password"],
+        "cookiesExclOthers": false
+    },
+    "settings": [
+        {
+            "variable": "preferredTranslator",
+            "name": "Preferred voiceover",
+            "description": "Voiceover selected by default. All other voiceovers stay available as language buttons in the quality picker.",
+            "type": "Dropdown",
+            "default": "0",
+            "options": ["Site default", "Original audio (+subtitles)", "Ukrainian", "Dubbing"]
+        },
+        {
+            "variable": "loadAllTranslators",
+            "name": "Load all voiceovers",
+            "description": "Fetch streams for every voiceover (one request each). Turn off to load only the preferred voiceover.",
+            "type": "Boolean",
+            "default": "true"
+        },
+        {
+            "variable": "homeFeed",
+            "name": "Home feed",
+            "description": "Which HDrezka list to show on the Home tab.",
+            "type": "Dropdown",
+            "default": "0",
+            "options": ["Films: watching now", "Films: popular", "Films: latest", "New on HDrezka"]
+        },
+        {
+            "variable": "mirror",
+            "name": "Mirror",
+            "description": "Domain used for all requests. Login cookies are bound to rezka.ag, so other mirrors only work for guest browsing.",
+            "type": "Dropdown",
+            "default": "0",
+            "options": ["rezka.ag", "hdrezka.me", "hdrezka.website", "rezka-ua.tv", "hdrezka.kim", "hdrezka.sh"]
+        }
+    ]
+}

@@ -45,7 +45,7 @@ Updates come from the same URL. Grayjay offers them when `version` in the config
 
 | Setting | Default | Effect |
 |---|---|---|
-| Separate voiceover and quality menus | on | Independent Video and Audio menus (HDrezka's HLS streams). Off: the combined MP4 files, with voiceovers as filter buttons above the quality list. |
+| Separate voiceover and quality menus | on | Independent Video and Audio menus (HDrezka's HLS streams). Off: the combined MP4 files, with voiceovers as filter buttons above the quality list. Grayjay Desktop always uses the combined files (see below). |
 | Preferred voiceover | Site default | Which voiceover plays first: site default, original audio, Ukrainian, or dubbing. |
 | Load all voiceovers | on | One request per voiceover when a title opens. Off: only the preferred one. |
 | Home feed | Films: watching now | Which HDrezka list the Home tab shows. |
@@ -195,6 +195,7 @@ Logged in, the series check also passed. *Сумеречная зона* (2002) 
 - `allowUrls` lists the mirrors and the CDN hosts seen so far (`*.voidboost.*`, `*.voidviral.org`). The player fetches video files outside the plugin sandbox, so a new CDN host does not break playback.
 - Series episode lists come from the default voiceover. An episode that only exists in another voiceover won't be listed.
 - There are no channels or comments. HDrezka has no equivalent concept the plugin could map.
+- **Grayjay Desktop** always gets the combined MP4 files: voiceovers are filter buttons above the quality list, not a separate Audio menu. Desktop's automatic source pick (`SourceAuto` in Grayjay.Desktop's `DetailsController`) rejects an HLS video + HLS audio pair with "Unmuxed sources require IStreamMetaDataSource info to translate to dash", although its playback code could play it. The plugin reads `bridge.buildPlatform` and switches on `"desktop"`.
 - Casting has not been tested. If it fails with separate menus, try turning off **Separate voiceover and quality menus**.
 - Voiceovers from a different cut (camrip, director's cut) aren't in the Audio menu, because their video doesn't line up with the others. The description names them; the combined-MP4 mode plays them.
 

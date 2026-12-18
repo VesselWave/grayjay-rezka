@@ -146,6 +146,8 @@ export type PluginOptions = {
   settings?: Record<string, unknown>;
   /** Cookies of a logged-in session; when set, the auth client uses them and bridge.isLoggedIn() is true. */
   authCookies?: CookieJar | null;
+  /** bridge.buildPlatform: "android" (default) or "desktop". */
+  platform?: "android" | "desktop";
 };
 
 export type LoadedPlugin = {
@@ -206,7 +208,7 @@ export async function loadPlugin(options: PluginOptions = {}): Promise<LoadedPlu
     },
     hasPackage: (name: string) => config.packages.includes(name),
     buildVersion: 999,
-    buildPlatform: "android",
+    buildPlatform: options.platform ?? "android",
   };
 
   const utility = {

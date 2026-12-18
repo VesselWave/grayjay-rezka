@@ -191,7 +191,7 @@ source.getContentDetails = function (url) {
     const results = fetchStreams(meta.id, wanted, init, season, episode);
 
     const subtitles = collectSubtitles(results);
-    const separate = settingBool("separateAudio", true);
+    const separate = settingBool("separateAudio", true) && separateSourcesSupported();
     const sources = separate ? buildSeparateSources(results, preferred, meta.duration) : buildMuxedSources(results, preferred, meta.duration);
     const videoSources = sources.video;
 
@@ -352,6 +352,16 @@ function collectSubtitles(results) {
         }
     }
     return subtitles;
+}
+
+/**
+ * Grayjay Desktop (bridge.buildPlatform "desktop") refuses an HLS video + HLS
+ * audio pair when it picks the starting source ("Unmuxed sources require
+ * IStreamMetaDataSource info to translate to dash"; DetailsController.SourceAuto
+ * in Grayjay.Desktop), so Desktop gets the muxed MP4 files. Android plays the pair.
+ */
+function separateSourcesSupported() {
+    return bridge.buildPlatform !== "desktop";
 }
 
 /** HLS playlist URL for a subset of a rezka MP4's tracks ("v1" = video, "v2-a1" = audio). */

@@ -8,7 +8,7 @@
     "repositoryUrl": "https://github.com/VesselWave/grayjay-rezka",
     "scriptUrl": "./RezkaScript.js",
     "iconUrl": "./RezkaIcon.png",
-    "version": 6,
+    "version": 7,
     "id": "c075d0dd-9f7a-42dd-9d88-4a6a4858d493",
     "packages": [
         "Http",
@@ -39,7 +39,7 @@
         {
             "variable": "separateAudio",
             "name": "Separate voiceover and quality menus",
-            "description": "Pick voiceover (Audio) and quality (Video) independently, using rezka's HLS streams. Turn off to use the combined MP4 files, where voiceover buttons only filter the quality list.",
+            "description": "Pick voiceover (Audio) and quality (Video) independently, using rezka's HLS streams. Grayjay for Android only: Grayjay Desktop can't start this kind of stream, so it always uses the combined MP4 files, where voiceover buttons filter the quality list.",
             "type": "Boolean",
             "default": "true"
         },
@@ -99,8 +99,11 @@
             "Search suggestions and a Recommended tab",
             "Asks to log in again when the HDrezka session has expired",
             "New icon; signed script"
+        ],
+        "7": [
+            "Grayjay Desktop: play the combined MP4 files, since Desktop can't start separate video and audio HLS streams (\"Unmuxed sources require IStreamMetaDataSource\")"
         ]
     },
     "scriptPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsxYwobPLmTxtjmuFCh5pN7pC/wfZdo0PBP8EvCeo8PS1CymxKu0wMlJIOrHwe/8vQLj0u7MPahBW8rodwa/jwMnh9qK7tnlFyQQf8JeGnwngOPiAT7SipnAbJw8UNyGZTkRPNWiBQub4qmOd1sDIl62Xz+37DSGQpLjbd6BSB1PHQiwqxoZ23SE7uapcJjI/h9mi4ZYWXDmB3/Hlgdsn89NZOK+izDu0ryw+vGljRfEelkQYJBtSUfeoPaL2Y2tpX8mCI2T4hNlT5cvqAKHcuAyVXxvSmirwRtoWPURUFTm48K25JkyHez7tqZTEu/+Y8rShA81YTlE+lWJcdWemGQIDAQAB",
-    "scriptSignature": "MhY3FGNlNh31I7kPMyicxmmm5lFovk3gsSE+eniiGoBMu7Cn+zAnh3GKSSK8dIBll97gioUO6CI+SlhnGLMGweiYhnYUZHbJQNv3/UXRyGkhQIJ3h7XJyIThM/I8GX95eky/6PWswg2iS806OH9KITrEhqZKYGjoPP1wQ3HdgktHpfOA35AtXS0jJu2Wh8JS80vdM2izcLHC4n0tfLqWSoyAhh5fSenEU8mAubbp+ohQlgXpr8ca43VvU+zL3psWTNOxgjoga+asvpEjMUaxdF68Z3/lWIWYteg06jWj/RxXQdM4PNuo9O+SdrFHkOmzLp9jDSg/Nix1lF5zDvHcXg=="
+    "scriptSignature": "PrY0DIhZ9jgV79uVrLyc5fztB5TzwheLla+1p/AxU9DcRtHwiWXv2m4doAKc3rPu4fzPIgxIfXcxd/lA40T/YgkMfUPY52IbnsEhdb4GulHhd8cwaLHapR5/KniwHzKX+iet1X6f9J01ZbktsLf0yp/Xo+V6QgAl0aTdKZ0UC/oLga9es3VIFuQpJrK/XbWy3n6quO6rmC7bigd4C3KRWlsveirRJpwhDUQdj4X/Nr0emsDEPhN86rofXRdHmtW43MYu6YbOJ8s2BpfWhg2LiaiZP5T5xCD9DAplXEP9XUJpjQmIZlTiL7mVtVhp0iTUwcpAooG5UzZYaQ5Cua3uuA=="
 }

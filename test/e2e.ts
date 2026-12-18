@@ -275,6 +275,11 @@ if (!guestOnly) {
   const muxedResult = await checkFilm(muxed, PUBLIC_DOMAIN_FILMS[7], true);
   console.log(`\n## Muxed fallback (separateAudio off)\n${muxedResult.title}: ${muxedResult.translators?.length} voiceover filters, qualities ${muxedResult.qualities?.join("/")}, streams ${muxedResult.playable?.ok}/${muxedResult.playable?.total}${muxedResult.error ? " ⚠ " + muxedResult.error : ""}`);
 
+  const desktop = await loadPlugin({ authCookies: cookies, platform: "desktop" });
+  const desktopDetails = desktop.source.getContentDetails(`${BASE}/films/horror/2099-noch-zhivyh-mertvecov-1968.html`);
+  console.log(`\n## Grayjay Desktop\n${desktopDetails.video.plugin_type} with ${desktopDetails.video.videoSources.length} MP4 sources (Desktop can't start an HLS video + HLS audio pair)`);
+  if (desktopDetails.video.plugin_type !== "MuxVideoSourceDescriptor") throw new Error("Desktop must get muxed sources");
+
   console.log("\n## Guest vs logged in");
   for (let i = 0; i < PUBLIC_DOMAIN_FILMS.length; i++) {
     const g = guestResults[i];

@@ -298,6 +298,21 @@ describe("production hardening", () => {
   });
 });
 
+describe("platform support", () => {
+  test("separate audio/video only where the player supports it (not Grayjay Desktop)", () => {
+    const bridge = vm.runInContext("bridge", plugin.context);
+    const original = bridge.buildPlatform;
+    try {
+      bridge.buildPlatform = "android";
+      expect(call("separateSourcesSupported")).toBe(true);
+      bridge.buildPlatform = "desktop";
+      expect(call("separateSourcesSupported")).toBe(false);
+    } finally {
+      bridge.buildPlatform = original;
+    }
+  });
+});
+
 describe("solveAnubis", () => {
   test("finds a nonce whose hash meets the difficulty and calls pass-challenge", () => {
     const captured: string[] = [];

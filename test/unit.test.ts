@@ -88,13 +88,29 @@ describe("separate audio/video sources", () => {
   const t = (id: string, name: string, extra: Record<string, string> = {}) => ({ id, name, language: "", isCamrip: "0", isAds: "0", isDirector: "0", ...extra });
   const streams = (...qs: string[]) => qs.map((q) => ({ quality: q, url: `https://cdn/${q.replace(" ", "_")}.mp4` }));
 
+  /** Replaces http.batch with one that answers playlist URLs per `alive(url)`. */
+  function withPlaylists(alive: (url: string) => boolean, fn: () => void) {
+    const http = vm.runInContext("http", plugin.context);
+    const original = http.batch;
+    http.batch = () => {
+      const urls: string[] = [];
+      const builder = { GET: (url: string) => (urls.push(url), builder), execute: () => urls.map((url) => (alive(url) ? { code: 200, isOk: true, body: "#EXTM3U\n" } : { code: 0, isOk: false, body: "" })) };
+      return builder;
+    };
+    try {
+      fn();
+    } finally {
+      http.batch = original;
+    }
+  }
+
   test("rewrites audio playlist segments to the audio-only form", () => {
     expect(call("audioOnlySegmentUrl", "https://n.cdn/x/abc.mp4:hls:seg-12-a1.ts")).toBe("https://n.cdn/x/abc.mp4:hls:seg-12-v2-a1.ts");
     expect(call("audioOnlySegmentUrl", "https://n.cdn/x/abc.mp4:hls:manifest-v2-a1.m3u8")).toBe("https://n.cdn/x/abc.mp4:hls:manifest-v2-a1.m3u8");
     expect(call("audioOnlySegmentUrl", "https://n.cdn/x/abc.mp4:hls:seg-3-v1.ts")).toBe("https://n.cdn/x/abc.mp4:hls:seg-3-v1.ts");
   });
 
-  test("video from the voiceover with most qualities, audio per voiceover, preferred first", () => {
+  test("video from the voiceover with most qualities, audio per voiceover from its best file", () => {
     const tycoon = t("85", "Tycoon");
     const prestige = t("333", "Film Prestige");
     const original = t("238", "Оригинал (+субтитры)");
@@ -107,7 +123,7 @@ describe("separate audio/video sources", () => {
     ];
     const out = call("buildSeparateSources", results, tycoon, 5800);
     expect(out.video.map((v: any) => [v.name, v.width, v.height])).toEqual([
-      ["360p", 640, 360], ["1080p Ultra", 1920, 1080], ["2K", 2560, 1440], ["4K", 3840, 2160],
+      ["360p", 640, 360], ["1080p Ultra", 1920, 1081], ["2K", 2560, 1440], ["4K", 3840, 2160],
     ]);
     expect(out.video[3].url).toBe("https://cdn/4K.mp4:hls:manifest-v1.m3u8");
     expect(out.audio.map((a: any) => [a.name, a.language, a.priority, a.original])).toEqual([
@@ -121,11 +137,45 @@ describe("separate audio/video sources", () => {
     expect(modifier.modifyRequest("https://n/a.mp4:hls:seg-7-a1.ts", { A: "b" })).toEqual({ url: "https://n/a.mp4:hls:seg-7-v2-a1.ts", headers: { A: "b" } });
   });
 
+  test("fallback replaces only the track whose node is dead and keeps the user's choice otherwise", () => {
+    const tycoon = t("85", "Tycoon");
+    const original = t("238", "Оригинал (+субтитры)");
+    const out = call("buildSeparateSources", [
+      { translator: tycoon, streams: streams("360p", "720p", "1080p"), subtitles: [] },
+      { translator: original, streams: streams("360p", "720p", "1080p Ultra"), subtitles: [] },
+    ], tycoon, 100);
+    // The player loads 720p video and the Оригинал audio; the request modifiers record that.
+    const v720 = out.video.find((v: any) => v.name === "720p");
+    const orig = out.audio.find((a: any) => a.name === "Оригинал");
+    v720.getRequestModifier().modifyRequest(v720.url, {});
+    orig.getRequestModifier().modifyRequest(orig.url, {});
+
+    // Dead video node: video moves to the nearest other quality, audio stays.
+    withPlaylists((url) => !url.includes("/720p.mp4"), () => {
+      const fb = v720.getFallbackSource();
+      expect(fb.plugin_type).toBe("UnMuxVideoSourceDescriptor");
+      expect(fb.videoSources.map((v: any) => v.name)).toEqual(["360p"]);
+      expect(fb.audioSources.map((a: any) => [a.name, a.url])).toEqual([["Оригинал", "https://cdn/1080p_Ultra.mp4:hls:manifest-v2-a1.m3u8"]]);
+    });
+    // Dead audio node: same voiceover from the next file, video stays 720p.
+    withPlaylists((url) => !url.includes("/1080p_Ultra.mp4"), () => {
+      const fb = v720.getFallbackSource();
+      expect(fb.videoSources.map((v: any) => v.name)).toEqual(["720p"]);
+      expect(fb.audioSources.map((a: any) => [a.name, a.url, a.priority])).toEqual([["Оригинал", "https://cdn/720p.mp4:hls:manifest-v2-a1.m3u8", true]]);
+    });
+    // Both answer: transient error, retry the same pair.
+    withPlaylists(() => true, () => {
+      const fb = orig.getFallbackSource();
+      expect([fb.videoSources[0].name, fb.audioSources[0].name, fb.audioSources[0].url]).toEqual(["720p", "Оригинал", orig.url]);
+    });
+  });
+
   test("muxed fallback keeps voiceovers as language filters", () => {
     const tycoon = t("85", "Tycoon");
-    const out = call("buildMuxedSources", [{ translator: tycoon, streams: streams("360p"), subtitles: [] }], tycoon, 100);
+    const out = call("buildMuxedSources", [{ translator: tycoon, streams: streams("360p", "720p"), subtitles: [] }], tycoon, 100);
     expect(out.audio).toBeNull();
-    expect(out.video[0]).toMatchObject({ plugin_type: "VideoUrlSource", name: "360p", language: "🔊 Tycoon", original: true });
+    expect(out.video[1]).toMatchObject({ plugin_type: "VideoUrlSource", name: "720p", language: "🔊 Tycoon", original: true, url: "https://cdn/720p.mp4" });
+    expect(out.video[1].getFallbackSource().videoSources[0].url).toBe("https://cdn/360p.mp4");
   });
 });
 

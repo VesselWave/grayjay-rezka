@@ -250,30 +250,32 @@ function buildSeparateSources(results, preferred, duration) {
             videoResult = r;
     }
 
-    const video = videoResult.streams.map(function (stream) {
-        const dims = stream.quality === "1080p Ultra" ? [1920, 1080] : (QUALITIES[stream.quality] ?? guessDimensions(stream.quality));
-        return new HLSSource({
-            name: stream.quality,
-            width: dims[0],
-            height: dims[1],
-            duration: duration,
-            url: hlsTrackUrl(stream.url, "v1"),
-            priority: true
-        });
-    });
-    const audio = group.map(function (r) {
-        const best = r.streams[r.streams.length - 1];
-        return new AudioOnlyHLSSource({
-            name: voiceoverName(r.translator),
-            duration: duration,
-            url: hlsTrackUrl(best.url, "v2-a1"),
-            language: voiceoverLanguage(r.translator),
-            // `priority` makes Grayjay start with the preferred voiceover.
-            priority: r === preferredResult,
-            original: isOriginalAudio(r.translator)
-        });
-    });
-    return { video: video, audio: audio };
+    // Everything the fallback may switch between, shared by this title's sources.
+    const content = {
+        duration: duration,
+        // Qualities, lowest first.
+        videos: videoResult.streams.map(function (stream) {
+            return { name: stream.quality, dims: QUALITIES[stream.quality] ?? guessDimensions(stream.quality), file: stream.url };
+        }),
+        // Voiceovers; each lists its files best first (higher qualities carry better audio).
+        voices: group.map(function (r) {
+            return {
+                name: voiceoverName(r.translator),
+                language: voiceoverLanguage(r.translator),
+                original: isOriginalAudio(r.translator),
+                files: r.streams.map(function (stream) { return stream.url; }).reverse()
+            };
+        }),
+        defaultVoice: 0
+    };
+    content.defaultVoice = Math.max(0, group.indexOf(preferredResult));
+    const fullHd = content.videos.findIndex(function (v) { return v.name === "1080p"; });
+    content.defaultVideo = fullHd >= 0 ? fullHd : content.videos.length - 1;
+
+    return {
+        video: content.videos.map(function (_, i) { return makeVideoTrack(content, i); }),
+        audio: content.voices.map(function (_, i) { return makeAudioTrack(content, i, 0, i === content.defaultVoice); })
+    };
 }
 
 /**
@@ -284,9 +286,9 @@ function buildSeparateSources(results, preferred, duration) {
 function buildMuxedSources(results, preferred, duration) {
     const video = [];
     for (const result of results) {
-        for (const stream of result.streams) {
+        const variants = result.streams.map(function (stream) {
             const dims = QUALITIES[stream.quality] ?? guessDimensions(stream.quality);
-            video.push(new VideoUrlSource({
+            return {
                 width: dims[0],
                 height: dims[1],
                 container: "video/mp4",
@@ -297,8 +299,10 @@ function buildMuxedSources(results, preferred, duration) {
                 url: stream.url,
                 language: voiceoverLabel(result.translator),
                 original: result.translator === preferred
-            }));
-        }
+            };
+        });
+        for (let i = 0; i < variants.length; i++)
+            video.push(makeMuxedSource(variants, i));
     }
     return { video: video, audio: null };
 }
@@ -328,19 +332,135 @@ function audioOnlySegmentUrl(url) {
     return url.replace(/:hls:seg-(\d+)-a(\d+)\.ts(?=$|\?)/, ":hls:seg-$1-v2-a$2.ts");
 }
 
-class AudioOnlyHLSSource extends HLSSource {
-    constructor(obj) {
-        super(obj);
-        // Grayjay looks for getRequestModifier on the object itself, and calls
-        // modifyRequest for the playlist and every segment (playback and downloads).
-        this.getRequestModifier = function () {
-            const modifier = new RequestModifier({ allowByteSkip: false });
-            modifier.modifyRequest = function (url, headers) {
-                return { url: audioOnlySegmentUrl(url), headers: headers };
-            };
-            return modifier;
+// ---------------------------------------------------------------------------
+// CDN fallback
+//
+// The CDN hosts (voidviral.org, stream.voidboost.one) redirect every file to
+// one fixed node, the same node for both hosts, and some nodes don't answer
+// from some networks; one dead node stops playback. A different file of the
+// same title lives on another node. So sources implement Grayjay's
+// getFallbackSource(): on a playback error the plugin checks which of the
+// playing playlists (video, audio) still answers and swaps only the dead one:
+// video to the nearest quality, audio to the same voiceover from another
+// quality's file. If both answer, the error was transient and the same pair is
+// retried. Grayjay makes up to 3 attempts per source change. The request
+// modifiers record what is playing, since Grayjay would otherwise restart with
+// the default quality and voiceover.
+// ---------------------------------------------------------------------------
+
+// What the player last requested a playlist for:
+// video { content, index }, audio { content, voice, file }.
+const activeTracks = { video: null, audio: null };
+
+function videoPlaylistUrl(content, index) {
+    return hlsTrackUrl(content.videos[index].file, "v1");
+}
+
+function audioPlaylistUrl(content, voice, file) {
+    return hlsTrackUrl(content.voices[voice].files[file], "v2-a1");
+}
+
+function makeVideoTrack(content, index) {
+    const video = content.videos[index];
+    const source = new HLSSource({
+        name: video.name,
+        width: video.dims[0],
+        height: video.dims[1],
+        duration: content.duration,
+        url: videoPlaylistUrl(content, index),
+        priority: true
+    });
+    attachTrackHooks(source, content, function (url) {
+        if (isPlaylistRequest(url))
+            activeTracks.video = { content: content, index: index };
+        return url;
+    });
+    return source;
+}
+
+function makeAudioTrack(content, voice, file, isDefault) {
+    const v = content.voices[voice];
+    const source = new HLSSource({
+        name: v.name,
+        duration: content.duration,
+        url: audioPlaylistUrl(content, voice, file),
+        language: v.language,
+        // `priority` makes Grayjay start with this voiceover.
+        priority: isDefault,
+        original: v.original
+    });
+    attachTrackHooks(source, content, function (url) {
+        if (isPlaylistRequest(url))
+            activeTracks.audio = { content: content, voice: voice, file: file };
+        return audioOnlySegmentUrl(url);
+    });
+    return source;
+}
+
+function isPlaylistRequest(url) {
+    return /:hls:manifest-[^/]*\.m3u8/.test(url);
+}
+
+/**
+ * Grayjay looks for these functions on the source object itself. The request
+ * modifier runs for the playlist and every segment, in playback and downloads.
+ */
+function attachTrackHooks(source, content, onRequest) {
+    source.getRequestModifier = function () {
+        const modifier = new RequestModifier({ allowByteSkip: false });
+        modifier.modifyRequest = function (url, headers) {
+            return { url: onRequest(url), headers: headers };
         };
-    }
+        return modifier;
+    };
+    source.getFallbackSource = function () {
+        return fallbackFor(content);
+    };
+}
+
+function fallbackFor(content) {
+    const video = activeTracks.video && activeTracks.video.content === content
+        ? activeTracks.video : { content: content, index: content.defaultVideo };
+    const audio = activeTracks.audio && activeTracks.audio.content === content
+        ? activeTracks.audio : { content: content, voice: content.defaultVoice, file: 0 };
+
+    const responses = http.batch()
+        .GET(videoPlaylistUrl(content, video.index), { "User-Agent": USER_AGENT }, false)
+        .GET(audioPlaylistUrl(content, audio.voice, audio.file), { "User-Agent": USER_AGENT }, false)
+        .execute();
+    const answers = function (response) {
+        return !!response && response.isOk && typeof response.body === "string" && response.body.startsWith("#EXTM3U");
+    };
+
+    let videoIndex = video.index;
+    let audioFile = audio.file;
+    if (!answers(responses[0]))
+        videoIndex = nearestOtherQuality(content, video.index);
+    if (!answers(responses[1]))
+        audioFile = (audio.file + 1) % content.voices[audio.voice].files.length;
+    log(`HDrezka fallback: video ${content.videos[video.index].name} -> ${content.videos[videoIndex].name}, `
+        + `audio ${content.voices[audio.voice].name} file ${audio.file} -> ${audioFile}`);
+    return new UnMuxVideoSourceDescriptor(
+        [makeVideoTrack(content, videoIndex)],
+        [makeAudioTrack(content, audio.voice, audioFile, true)]);
+}
+
+/** The next lower quality, or the next higher one when already at the lowest. */
+function nearestOtherQuality(content, index) {
+    if (content.videos.length < 2)
+        return index;
+    return index > 0 ? index - 1 : index + 1;
+}
+
+/** Muxed MP4 source that falls back to the nearest other quality of the same voiceover. */
+function makeMuxedSource(variants, index) {
+    const source = new VideoUrlSource(variants[index]);
+    source.getFallbackSource = function () {
+        if (variants.length < 2)
+            return null;
+        return new VideoSourceDescriptor([makeMuxedSource(variants, index > 0 ? index - 1 : index + 1)]);
+    };
+    return source;
 }
 
 function sameCut(a, b) {
@@ -725,9 +845,9 @@ function parseStreams(decoded) {
         const quality = stripTags(m[1]).trim();
         const urls = m[2].split(" or ").map(function (u) { return u.trim(); }).filter(function (u) { return /^https?:\/\//.test(u); });
         const mp4 = urls.filter(function (u) { return !/:hls:manifest\.m3u8$/.test(u); });
-        const url = mp4[0] ?? null;
-        if (url)
-            streams.push({ quality: quality, url: url });
+        // rezka lists each file on two CDN hosts; both redirect to the same node.
+        if (mp4.length > 0)
+            streams.push({ quality: quality, url: mp4[0] });
     }
     return streams;
 }

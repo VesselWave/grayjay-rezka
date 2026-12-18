@@ -49,9 +49,26 @@ Mixing one voiceover's video with another's audio is safe when both come from th
 
 Each voiceover costs one request to `ajax/get_cdn_series/`, and they all go out together through `http.batch()`. Turn off **Load all voiceovers** to load only the preferred one.
 
+#### Display details
+
+- "1080p Ultra" is 1080p at a higher bitrate. The plugin reports it as 1920×1081. Grayjay groups video sources by pixel count, and with a duplicate size it would either merge Ultra into 1080p ("simplify sources") or sort it after 4K.
+- Grayjay adds its own **Stream Video** / **Stream Audio** sections above Video and Audio for every HLS source. They list the tracks ExoPlayer loaded and can be ignored. Audio rows show "0bps" because Grayjay doesn't read a bitrate for HLS audio sources.
+
+#### CDN fallback
+
+Requests to rezka's CDN hosts are redirected to a node chosen by the file: always the same node, and the same one for both hosts (`voidviral.org` and `stream.voidboost.one`). Some nodes don't answer from some networks; on the test phone one node timed out and playback stopped. Every source implements Grayjay's `getFallbackSource()`, which the player calls on a playback error (up to 3 times):
+
+1. The request modifiers record which video quality and voiceover file are playing.
+2. On an error, the plugin requests both playlists in parallel.
+3. If the video playlist doesn't answer, video moves to the nearest other quality (a different file, so a different node).
+4. If the audio playlist doesn't answer, the same voiceover is taken from another quality's file.
+5. If both answer, the error was transient and the same pair is retried.
+
+In the muxed mode, the fallback is the nearest other quality of the same voiceover.
+
 #### Fallback: combined MP4 files
 
-Turn off **Separate voiceover and quality menus** to use rezka's muxed MP4 files directly. Grayjay then shows voiceovers as filter buttons (🔊 Tycoon, 🔊 Оригинал, …) above the quality list. A button only filters the list; the audio changes when you tap a quality row under it. In this mode "1080p Ultra" is reported as 1920×1081. Grayjay's "simplify sources" option merges sources with the same pixel count and language, and this keeps Ultra from being merged into 1080p.
+Turn off **Separate voiceover and quality menus** to use rezka's muxed MP4 files directly. Grayjay then shows voiceovers as filter buttons (🔊 Tycoon, 🔊 Оригинал, …) above the quality list. A button only filters the list; the audio changes when you tap a quality row under it.
 
 ## Login
 

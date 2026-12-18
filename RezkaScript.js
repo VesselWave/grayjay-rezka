@@ -1085,9 +1085,8 @@ function buildDescription(meta, translators, preferred, separate, excluded) {
         lines.push("Режиссер: " + meta.director);
     if (translators.length > 1) {
         lines.push("Озвучки: " + translators.map(function (t) { return t === preferred ? `${voiceoverName(t)} ✓` : voiceoverName(t); }).join(", "));
-        lines.push(separate
-            ? "🔊 Voiceover: ⚙ → Audio. Quality: ⚙ → Video."
-            : "🔊 To change the voiceover: ⚙ → tap a 🔊 button → tap a quality row.");
+        if (separate)
+            lines.push("🔊 Voiceover: ⚙ → Audio. Quality: ⚙ → Video.");
     }
     if (excluded.length > 0)
         lines.push(`Different video cut, not in the Audio menu: ${excluded.join(", ")}. Turn off "Separate voiceover and quality menus" to watch them.`);

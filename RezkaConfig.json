@@ -8,7 +8,7 @@
     "repositoryUrl": "https://github.com/VesselWave/grayjay-rezka",
     "scriptUrl": "./RezkaScript.js",
     "iconUrl": "./RezkaIcon.png",
-    "version": 7,
+    "version": 8,
     "id": "c075d0dd-9f7a-42dd-9d88-4a6a4858d493",
     "packages": [
         "Http",
@@ -102,8 +102,11 @@
         ],
         "7": [
             "Grayjay Desktop: play the combined MP4 files, since Desktop can't start separate video and audio HLS streams (\"Unmuxed sources require IStreamMetaDataSource\")"
+        ],
+        "8": [
+            "Remove the voiceover how-to line from the description in combined-MP4 mode (Grayjay Desktop)"
         ]
     },
     "scriptPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsxYwobPLmTxtjmuFCh5pN7pC/wfZdo0PBP8EvCeo8PS1CymxKu0wMlJIOrHwe/8vQLj0u7MPahBW8rodwa/jwMnh9qK7tnlFyQQf8JeGnwngOPiAT7SipnAbJw8UNyGZTkRPNWiBQub4qmOd1sDIl62Xz+37DSGQpLjbd6BSB1PHQiwqxoZ23SE7uapcJjI/h9mi4ZYWXDmB3/Hlgdsn89NZOK+izDu0ryw+vGljRfEelkQYJBtSUfeoPaL2Y2tpX8mCI2T4hNlT5cvqAKHcuAyVXxvSmirwRtoWPURUFTm48K25JkyHez7tqZTEu/+Y8rShA81YTlE+lWJcdWemGQIDAQAB",
-    "scriptSignature": "PrY0DIhZ9jgV79uVrLyc5fztB5TzwheLla+1p/AxU9DcRtHwiWXv2m4doAKc3rPu4fzPIgxIfXcxd/lA40T/YgkMfUPY52IbnsEhdb4GulHhd8cwaLHapR5/KniwHzKX+iet1X6f9J01ZbktsLf0yp/Xo+V6QgAl0aTdKZ0UC/oLga9es3VIFuQpJrK/XbWy3n6quO6rmC7bigd4C3KRWlsveirRJpwhDUQdj4X/Nr0emsDEPhN86rofXRdHmtW43MYu6YbOJ8s2BpfWhg2LiaiZP5T5xCD9DAplXEP9XUJpjQmIZlTiL7mVtVhp0iTUwcpAooG5UzZYaQ5Cua3uuA=="
+    "scriptSignature": "jlsT8Rmyq9Vct1/79Ck/+17Ddi/Ahasuh8pHW2Prc3wKWNIvMCb9s3HGzgL8IsumOHjJYzmyPHAdL/2VFMi/PvMcIkLuHebpGjx76pyOgreR00rPcGj6zf404m9dFeB36Y1gLOarMG8iZxBh78Pe1zS738Tdl5nsUNu6b7jr96JQ+s9BSbjG3grNl8AnuLtJC6JTlnJealY0R7+i3qr2sPm+rN2anFvx9qp2863XX25xrtug8cfd3VNGyjleCHwOcafPKFL584maAShWJtnHfA+ixtWEwqoGKS3ElwiVGh5cl0f852AzxzHQBNkF6JxzIFUlJYEBMKLcnbQCeQV+7g=="
 }

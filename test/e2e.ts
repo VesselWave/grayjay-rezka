@@ -63,7 +63,7 @@ function pagerItems(pager: any, pages = 1): any[] {
 
 async function rangeCheck(url: string): Promise<string | null> {
   try {
-    const res = await fetch(url, { headers: { Range: "bytes=0-1", "User-Agent": PLAYER_UA }, redirect: "follow" });
+    const res = await fetch(url, { headers: { Range: "bytes=0-1", "User-Agent": PLAYER_UA }, redirect: "follow", signal: AbortSignal.timeout(30000) });
     await res.arrayBuffer();
     const type = res.headers.get("content-type") ?? "";
     if (res.status === 206 && type.startsWith("video/")) return null;
@@ -72,6 +72,34 @@ async function rangeCheck(url: string): Promise<string | null> {
     return String(e);
   }
 }
+
+/**
+ * HLS sources: load the playlist, pick a segment from the middle, pass it
+ * through the source's request modifier (as Grayjay's player does) and
+ * range-request it. A segment must be MPEG-TS and small; the CDN's fallback
+ * for unknown names is the whole MP4, which this rejects.
+ */
+async function hlsCheck(source: any): Promise<string | null> {
+  try {
+    const modifier = typeof source.getRequestModifier === "function" ? source.getRequestModifier() : null;
+    const modify = (url: string) => (modifier ? modifier.modifyRequest(url, {}).url : url);
+    const pl = await fetch(modify(source.url), { headers: { "User-Agent": PLAYER_UA }, signal: AbortSignal.timeout(30000) });
+    const text = await pl.text();
+    if (!pl.ok || !text.startsWith("#EXTM3U")) return `playlist HTTP ${pl.status}`;
+    const segments = text.split("\n").filter((l) => l && !l.startsWith("#"));
+    const segUrl = modify(new URL(segments[Math.floor(segments.length / 2)], pl.url).toString());
+    const res = await fetch(segUrl, { headers: { Range: "bytes=0-1", "User-Agent": PLAYER_UA }, signal: AbortSignal.timeout(30000) });
+    await res.arrayBuffer();
+    const type = res.headers.get("content-type") ?? "";
+    const total = parseInt((res.headers.get("content-range") ?? "").split("/")[1] ?? "", 10);
+    if ((res.status === 206 || res.status === 200) && type === "video/MP2T" && total > 0 && total < 20_000_000) return null;
+    return `segment HTTP ${res.status} ${type} ${total} bytes`;
+  } catch (e) {
+    return String(e);
+  }
+}
+
+const streamCheck = (source: any) => (source.plugin_type === "HLSSource" ? hlsCheck(source) : rangeCheck(source.url));
 
 function searchCandidates(plugin: LoadedPlugin, query: string, year: number): any[] {
   const items = pagerItems(plugin.source.search(query, null, null, {}, null), 2);
@@ -128,11 +156,24 @@ async function checkFilm(
     result.error = detailsError;
     return result;
   }
-  const sources = details.video.videoSources as any[];
-  result.sourceCount = sources.length;
-  result.translators = [...new Set(sources.map((s) => s.language))];
-  result.preferred = sources.find((s) => s.original)?.language;
-  result.qualities = [...new Set(sources.map((s) => s.name.split(" · ")[0]))];
+  const video = details.video.videoSources as any[];
+  const audio = (details.video.audioSources ?? null) as any[] | null;
+  result.sourceCount = video.length + (audio?.length ?? 0);
+  let toCheck: any[];
+  if (audio) {
+    // Separate menus: qualities from video sources, voiceovers from audio sources.
+    result.translators = audio.map((a) => a.name);
+    result.preferred = audio.find((a) => a.priority)?.name;
+    result.qualities = video.map((v) => v.name);
+    toCheck = [...video, ...audio];
+  } else {
+    // Muxed: every quality of the preferred voiceover + the first quality of every other voiceover.
+    result.translators = [...new Set(video.map((s) => s.language))];
+    result.preferred = video.find((s) => s.original)?.language;
+    result.qualities = [...new Set(video.map((s) => s.name))];
+    toCheck = video.filter((s) => s.original);
+    for (const lang of result.translators) if (lang !== result.preferred) toCheck.push(video.find((s) => s.language === lang));
+  }
   result.subtitles = details.subtitles.length;
 
   for (const field of ["name", "description", "duration", "url"]) {
@@ -141,12 +182,7 @@ async function checkFilm(
   if (!details.thumbnails.sources.length) result.error = "details missing poster";
 
   if (checkStreams) {
-    // Every quality of the preferred voiceover + the first quality of every other voiceover.
-    const toCheck = sources.filter((s) => s.original);
-    for (const lang of result.translators) {
-      if (lang !== result.preferred) toCheck.push(sources.find((s) => s.language === lang));
-    }
-    const outcomes = await Promise.all(toCheck.map(async (s) => ({ s, err: await rangeCheck(s.url) })));
+    const outcomes = await Promise.all(toCheck.map(async (s) => ({ s, err: await streamCheck(s) })));
     const failures = outcomes.filter((o) => o.err).map((o) => `${o.s.name}: ${o.err}`);
     result.playable = { ok: outcomes.length - failures.length, total: outcomes.length, failures };
   }
@@ -192,9 +228,10 @@ async function checkSeries(plugin: LoadedPlugin) {
   const episodes = playlist.contents.results;
   console.log(`\n## Series\nplaylist "${playlist.name}": ${episodes.length} episodes, first ${episodes[0]?.url}`);
   const details = plugin.source.getContentDetails(episodes[1].url);
-  const sources = details.video.videoSources as any[];
-  const err = await rangeCheck(sources[0].url);
-  console.log(`episode "${details.name}": ${sources.length} sources, voiceovers ${[...new Set(sources.map((s) => s.language))].join(", ")}; first stream ${err ?? "OK"}`);
+  const video = details.video.videoSources as any[];
+  const audio = (details.video.audioSources ?? []) as any[];
+  const errors = (await Promise.all([video[0], ...audio].map(streamCheck))).filter(Boolean);
+  console.log(`episode "${details.name}": qualities ${video.map((v) => v.name).join("/")}, voiceovers ${audio.map((a) => a.name).join(", ")}; streams ${errors.length ? errors.join("; ") : "OK"}`);
 }
 
 /** Requests a page with a browser UA (which triggers Anubis) and lets the plugin solve the challenge. */
@@ -233,6 +270,10 @@ if (!guestOnly) {
   const authed = await loadPlugin({ authCookies: cookies });
   authResults = await runSuite("Logged in", authed, true);
   await checkSeries(authed);
+
+  const muxed = await loadPlugin({ authCookies: cookies, settings: { separateAudio: false } });
+  const muxedResult = await checkFilm(muxed, PUBLIC_DOMAIN_FILMS[7], true);
+  console.log(`\n## Muxed fallback (separateAudio off)\n${muxedResult.title}: ${muxedResult.translators?.length} voiceover filters, qualities ${muxedResult.qualities?.join("/")}, streams ${muxedResult.playable?.ok}/${muxedResult.playable?.total}${muxedResult.error ? " ⚠ " + muxedResult.error : ""}`);
 
   console.log("\n## Guest vs logged in");
   for (let i = 0; i < PUBLIC_DOMAIN_FILMS.length; i++) {

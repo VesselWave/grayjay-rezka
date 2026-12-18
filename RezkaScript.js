@@ -176,38 +176,10 @@ source.getContentDetails = function (url) {
 
     const results = fetchStreams(meta.id, wanted, init, season, episode);
 
-    const videoSources = [];
-    const subtitles = [];
-    const seenSubtitles = {};
-    for (const result of results) {
-        const isPreferred = result.translator === preferred;
-        for (const stream of result.streams) {
-            const dims = QUALITIES[stream.quality] ?? guessDimensions(stream.quality);
-            videoSources.push(new VideoUrlSource({
-                width: dims[0],
-                height: dims[1],
-                container: "video/mp4",
-                codec: "",
-                name: `${stream.quality} · ${result.translator.name}`,
-                bitrate: 0,
-                duration: meta.duration,
-                url: stream.url,
-                language: result.translator.name,
-                original: isPreferred
-            }));
-        }
-        for (const sub of result.subtitles) {
-            if (seenSubtitles[sub.url])
-                continue;
-            seenSubtitles[sub.url] = true;
-            subtitles.push({
-                name: `${sub.name} (${result.translator.name})`,
-                url: sub.url,
-                format: "text/vtt",
-                language: sub.language || undefined
-            });
-        }
-    }
+    const subtitles = collectSubtitles(results);
+    const separate = settingBool("separateAudio", true);
+    const sources = separate ? buildSeparateSources(results, preferred, meta.duration) : buildMuxedSources(results, preferred, meta.duration);
+    const videoSources = sources.video;
 
     if (videoSources.length === 0) {
         const blocked = page.includes("b-player__restricted");
@@ -235,13 +207,162 @@ source.getContentDetails = function (url) {
         url: detailsUrl,
         shareUrl: detailsUrl,
         isLive: false,
-        description: buildDescription(meta, translators, preferred),
-        video: new VideoSourceDescriptor(videoSources),
+        description: buildDescription(meta, translators, preferred, separate),
+        video: sources.audio
+            ? new UnMuxVideoSourceDescriptor(sources.video, sources.audio)
+            : new VideoSourceDescriptor(sources.video),
         live: null,
         rating: meta.imdbRating !== null ? new RatingScaler(meta.imdbRating / 10) : null,
         subtitles: subtitles
     });
 };
+
+// ---------------------------------------------------------------------------
+// Video/audio source descriptors
+// ---------------------------------------------------------------------------
+
+/**
+ * Default mode: independent Video and Audio menus.
+ *
+ * rezka's CDN (nginx-vod-module) cuts each MP4 into HLS on the fly and can
+ * select tracks by URL:
+ *   <file>.mp4:hls:manifest-v1.m3u8     video only  (segments seg-N-v1.ts)
+ *   <file>.mp4:hls:manifest-v2-a1.m3u8  audio only, but its playlist lists
+ *                                        seg-N-a1.ts, which the CDN answers
+ *                                        with the whole MP4; the audio-only
+ *                                        segment is seg-N-v2-a1.ts, so a
+ *                                        request modifier rewrites the names.
+ * Video comes from one voiceover's files; each voiceover becomes an audio
+ * source taken from its best file (higher qualities carry 190 kbps audio,
+ * lower ones 96 kbps). Only voiceovers from the same cut are combined: rezka
+ * flags camrip and director's-cut versions, which are different videos.
+ */
+function buildSeparateSources(results, preferred, duration) {
+    if (results.length === 0)
+        return { video: [], audio: null };
+    const preferredResult = results.find(function (r) { return r.translator === preferred; }) ?? results[0];
+    const group = results.filter(function (r) { return sameCut(r.translator, preferredResult.translator); });
+    // Take the video from whichever voiceover in the group offers the most qualities.
+    let videoResult = preferredResult;
+    for (const r of group) {
+        if (r.streams.length > videoResult.streams.length)
+            videoResult = r;
+    }
+
+    const video = videoResult.streams.map(function (stream) {
+        const dims = stream.quality === "1080p Ultra" ? [1920, 1080] : (QUALITIES[stream.quality] ?? guessDimensions(stream.quality));
+        return new HLSSource({
+            name: stream.quality,
+            width: dims[0],
+            height: dims[1],
+            duration: duration,
+            url: hlsTrackUrl(stream.url, "v1"),
+            priority: true
+        });
+    });
+    const audio = group.map(function (r) {
+        const best = r.streams[r.streams.length - 1];
+        return new AudioOnlyHLSSource({
+            name: voiceoverName(r.translator),
+            duration: duration,
+            url: hlsTrackUrl(best.url, "v2-a1"),
+            language: voiceoverLanguage(r.translator),
+            // `priority` makes Grayjay start with the preferred voiceover.
+            priority: r === preferredResult,
+            original: isOriginalAudio(r.translator)
+        });
+    });
+    return { video: video, audio: audio };
+}
+
+/**
+ * Fallback mode ("Separate voiceover and quality menus" off): rezka's muxed
+ * MP4 files. Each voiceover is a `language` group, which Grayjay shows as
+ * filter buttons above the quality list.
+ */
+function buildMuxedSources(results, preferred, duration) {
+    const video = [];
+    for (const result of results) {
+        for (const stream of result.streams) {
+            const dims = QUALITIES[stream.quality] ?? guessDimensions(stream.quality);
+            video.push(new VideoUrlSource({
+                width: dims[0],
+                height: dims[1],
+                container: "video/mp4",
+                codec: "",
+                name: stream.quality,
+                bitrate: 0,
+                duration: duration,
+                url: stream.url,
+                language: voiceoverLabel(result.translator),
+                original: result.translator === preferred
+            }));
+        }
+    }
+    return { video: video, audio: null };
+}
+
+/** Each subtitle language once (voiceovers often ship the same subtitle files). */
+function collectSubtitles(results) {
+    const subtitles = [];
+    const seen = {};
+    for (const result of results) {
+        for (const sub of result.subtitles) {
+            if (seen[sub.name])
+                continue;
+            seen[sub.name] = true;
+            subtitles.push({ name: sub.name, url: sub.url, format: "text/vtt", language: sub.language || undefined });
+        }
+    }
+    return subtitles;
+}
+
+/** HLS playlist URL for a subset of a rezka MP4's tracks ("v1" = video, "v2-a1" = audio). */
+function hlsTrackUrl(mp4Url, tracks) {
+    return `${mp4Url}:hls:manifest-${tracks}.m3u8`;
+}
+
+/** seg-N-a1.ts (served as the whole MP4) -> seg-N-v2-a1.ts (audio-only segment). */
+function audioOnlySegmentUrl(url) {
+    return url.replace(/:hls:seg-(\d+)-a(\d+)\.ts(?=$|\?)/, ":hls:seg-$1-v2-a$2.ts");
+}
+
+class AudioOnlyHLSSource extends HLSSource {
+    constructor(obj) {
+        super(obj);
+        // Grayjay looks for getRequestModifier on the object itself, and calls
+        // modifyRequest for the playlist and every segment (playback and downloads).
+        this.getRequestModifier = function () {
+            const modifier = new RequestModifier({ allowByteSkip: false });
+            modifier.modifyRequest = function (url, headers) {
+                return { url: audioOnlySegmentUrl(url), headers: headers };
+            };
+            return modifier;
+        };
+    }
+}
+
+function sameCut(a, b) {
+    return a.isCamrip === b.isCamrip && a.isDirector === b.isDirector;
+}
+
+function isOriginalAudio(translator) {
+    return /оригинал|original/i.test(translator.name);
+}
+
+/** Best-effort ISO 639-1 code of a voiceover (rezka voiceovers are Russian unless flagged). */
+function voiceoverLanguage(translator) {
+    const text = translator.name + " " + translator.language;
+    if (/украин|україн|ukrain/i.test(text))
+        return "uk";
+    if (/казах/i.test(text))
+        return "kk";
+    if (/грузин/i.test(text))
+        return "ka";
+    if (isOriginalAudio(translator))
+        return Language.UNKNOWN;
+    return "ru";
+}
 
 // ---------------------------------------------------------------------------
 // Listing pages (home + search)
@@ -619,8 +740,9 @@ function parseSubtitles(subtitleString, languages) {
         const m = /^\[([^\]]+)\](https?:\/\/\S+)$/.exec(part.trim());
         if (!m)
             continue;
-        const language = languages && typeof languages === "object" ? (languages[m[1]] ?? "") : "";
-        subtitles.push({ name: m[1], url: m[2], language: language });
+        const code = languages && typeof languages === "object" ? (languages[m[1]] ?? "") : "";
+        // rezka uses "ua" for Ukrainian; the ISO 639-1 code is "uk".
+        subtitles.push({ name: m[1], url: m[2], language: code === "ua" ? "uk" : code });
     }
     return subtitles;
 }
@@ -775,7 +897,7 @@ function authorFor(meta) {
         null);
 }
 
-function buildDescription(meta, translators, preferred) {
+function buildDescription(meta, translators, preferred, separate) {
     const lines = [];
     if (meta.originalTitle)
         lines.push(meta.originalTitle + (meta.year ? ` (${meta.year})` : ""));
@@ -794,11 +916,25 @@ function buildDescription(meta, translators, preferred) {
         lines.push(meta.country + (meta.genres ? " · " + meta.genres : ""));
     if (meta.director)
         lines.push("Режиссер: " + meta.director);
-    if (translators.length > 1)
-        lines.push("Озвучки: " + translators.map(function (t) { return t === preferred ? `${t.name} ✓` : t.name; }).join(", "));
+    if (translators.length > 1) {
+        lines.push("Озвучки: " + translators.map(function (t) { return t === preferred ? `${voiceoverName(t)} ✓` : voiceoverName(t); }).join(", "));
+        lines.push(separate
+            ? "🔊 Voiceover: ⚙ → Audio. Quality: ⚙ → Video."
+            : "🔊 To change the voiceover: ⚙ → tap a 🔊 button → tap a quality row.");
+    }
     if (meta.description)
         lines.push("", meta.description);
     return lines.join("\n");
+}
+
+/** Translator name without rezka's "(+субтитры)" note; subtitles have their own menu section. */
+function voiceoverName(translator) {
+    return translator.name.replace(/\s*\(\+\s*субтитры\)/i, "").trim() || translator.name;
+}
+
+/** Label of the voiceover button in Grayjay's quality menu. */
+function voiceoverLabel(translator) {
+    return "🔊 " + voiceoverName(translator);
 }
 
 function matchOne(text, regex) {

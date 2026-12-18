@@ -8,9 +8,12 @@
     "repositoryUrl": "https://github.com/VesselWave/grayjay-rezka",
     "scriptUrl": "./RezkaScript.js",
     "iconUrl": "./RezkaIcon.png",
-    "version": 2,
+    "version": 3,
     "id": "c075d0dd-9f7a-42dd-9d88-4a6a4858d493",
-    "packages": ["Http", "Utilities"],
+    "packages": [
+        "Http",
+        "Utilities"
+    ],
     "allowEval": false,
     "allowUrls": [
         "rezka.ag",
@@ -29,17 +32,32 @@
     ],
     "authentication": {
         "loginUrl": "https://rezka.ag/login/",
-        "cookiesToFind": ["dle_user_id", "dle_password"],
+        "cookiesToFind": [
+            "dle_user_id",
+            "dle_password"
+        ],
         "cookiesExclOthers": false
     },
     "settings": [
+        {
+            "variable": "separateAudio",
+            "name": "Separate voiceover and quality menus",
+            "description": "Pick voiceover (Audio) and quality (Video) independently, using rezka's HLS streams. Turn off to use the combined MP4 files, where voiceover buttons only filter the quality list.",
+            "type": "Boolean",
+            "default": "true"
+        },
         {
             "variable": "preferredTranslator",
             "name": "Preferred voiceover",
             "description": "Voiceover selected by default. All other voiceovers stay available as language buttons in the quality picker.",
             "type": "Dropdown",
             "default": "0",
-            "options": ["Site default", "Original audio (+subtitles)", "Ukrainian", "Dubbing"]
+            "options": [
+                "Site default",
+                "Original audio (+subtitles)",
+                "Ukrainian",
+                "Dubbing"
+            ]
         },
         {
             "variable": "loadAllTranslators",
@@ -54,7 +72,12 @@
             "description": "Which HDrezka list to show on the Home tab.",
             "type": "Dropdown",
             "default": "0",
-            "options": ["Films: watching now", "Films: popular", "Films: latest", "New on HDrezka"]
+            "options": [
+                "Films: watching now",
+                "Films: popular",
+                "Films: latest",
+                "New on HDrezka"
+            ]
         },
         {
             "variable": "mirror",
@@ -62,7 +85,14 @@
             "description": "Domain used for all requests. Login cookies are bound to rezka.ag, so other mirrors only work for guest browsing.",
             "type": "Dropdown",
             "default": "0",
-            "options": ["rezka.ag", "hdrezka.me", "hdrezka.website", "rezka-ua.tv", "hdrezka.kim", "hdrezka.sh"]
+            "options": [
+                "rezka.ag",
+                "hdrezka.me",
+                "hdrezka.website",
+                "rezka-ua.tv",
+                "hdrezka.kim",
+                "hdrezka.sh"
+            ]
         }
     ]
 }

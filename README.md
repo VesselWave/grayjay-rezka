@@ -13,27 +13,45 @@ A [Grayjay](https://grayjay.app) plugin for [rezka.ag](https://rezka.ag) (HDrezk
 
 - **Home**: a HDrezka list, chosen in settings: films watched now, popular films, latest films, or everything new.
 - **Search**: films come back as videos. Series come back as playlists with one entry per episode.
-- **Details**: title, poster, year, duration, director, country, genres, IMDb / Кинопоиск / HDrezka ratings, the description, and subtitles (VTT, when the voiceover has them).
-- **Qualities**: each quality rezka offers is its own video source: 360p, 480p, 720p, 1080p, 1080p Ultra, and 2K/4K when the title has them. Grayjay's quality picker shows all of them. Sources use the direct MP4 URLs, not rezka's HLS variants.
+- **Details**: title, poster, year, duration, director, country, genres, IMDb / Кинопоиск / HDrezka ratings, the description, and subtitles (VTT, each language listed once).
+- **Qualities**: each quality rezka offers is its own row in Grayjay's quality menu: 360p, 480p, 720p, 1080p, 1080p Ultra, and 2K/4K when the title has them.
 - **Voiceovers (translators)**: see below.
 - **Login** through Grayjay's built-in login flow.
 - **Mirrors**: rezka.ag, hdrezka.me, hdrezka.website, rezka-ua.tv, hdrezka.kim and hdrezka.sh. Links from any of them (plus older domains) open in the plugin.
 
-### How voiceover selection works
+### Voiceover and quality menus
 
-Grayjay has no "audio track" picker for muxed MP4 files. It does group video sources by their `language` field, though. When sources carry more than one language, the quality menu shows a row of language buttons, and only that language's qualities appear under it. The source flagged `original: true` is chosen by default.
+The quality menu (⚙ in the player) has independent sections:
 
-The plugin uses that:
+- **Video**: the qualities. Changing it keeps the current voiceover.
+- **Audio**: one row per voiceover (Tycoon, Film Prestige, Цікава Ідея (Украинский), Оригинал, …). Changing it keeps the current quality.
+- **Subtitles**: one row per language (Русский, English, Українська).
 
-- Every source gets `language = "<translator name>"`, e.g. `Tycoon`, `Film Prestige`, `Оригинал (+субтитры)` or `Цікава Ідея (Украинский)`. The quality menu then shows one button per voiceover.
-- The voiceover picked by the **Preferred voiceover** setting gets `original: true`, so it plays first. The options are site default, original audio, Ukrainian, or dubbing. If a title has no voiceover of that kind, the site default is used.
-- The description lists every voiceover and marks the preferred one with ✓.
+The voiceover chosen by the **Preferred voiceover** setting plays first. The options are site default, original audio, Ukrainian, or dubbing. If a title has no voiceover of that kind, the site default is used. The description lists every voiceover and marks the preferred one with ✓.
 
-To switch voiceover, open the quality menu, tap the voiceover's button, then **tap one of the quality rows under it**. The button on its own only filters the list, so the audio keeps playing the old voiceover until you pick a row. This is how Grayjay's language filter works, not something the plugin controls.
+#### How it works
 
-Each extra voiceover costs one request to `ajax/get_cdn_series/`, and they all go out together through `http.batch()`. Turn off **Load all voiceovers** to load only the preferred one.
+rezka only publishes MP4 files with video and audio muxed together, one file per voiceover and quality. Its CDN (nginx-vod-module) can also cut any of those files into HLS on the fly and pick tracks by URL:
 
-Each source is named `"<quality> · <translator>"`. Grayjay's default "simplify sources" option merges sources that have the same pixel count and language. rezka's "1080p Ultra" is 1080p at a higher bitrate, so it is reported as 1920×1081. Without that, it would be merged into plain 1080p and disappear.
+| URL suffix | Content |
+|---|---|
+| `<file>.mp4:hls:manifest-v1.m3u8` | video only (`seg-N-v1.ts`) |
+| `<file>.mp4:hls:manifest-v2-a1.m3u8` | audio-only playlist, but it lists `seg-N-a1.ts`, which the CDN answers with the whole MP4 |
+| `<file>.mp4:hls:seg-N-v2-a1.ts` | the real audio-only segment |
+
+So the plugin returns an `UnMuxVideoSourceDescriptor`:
+
+- The **video sources** are video-only HLS, one per quality. They come from the voiceover with the most qualities.
+- The **audio sources** are audio-only HLS, one per voiceover, each from its best file. Higher qualities carry 190 kbps AAC; 720p and below carry 96 kbps. Each audio source has a request modifier that rewrites `seg-N-a1.ts` to `seg-N-v2-a1.ts`. Grayjay applies it to every playlist and segment request, for playback and for downloads.
+- The preferred voiceover has `priority: true`, which Grayjay's default audio pick honours.
+
+Mixing one voiceover's video with another's audio is safe when both come from the same cut. For *Night of the Living Dead* the two masters differ in length by 5 s, but frames match at the same timestamps from 2 min to 96 min (SSIM 0.96–0.98); the extra seconds are after the end. rezka flags camrip and director's-cut voiceovers, which really are different videos, so only voiceovers with the same flags as the preferred one are combined.
+
+Each voiceover costs one request to `ajax/get_cdn_series/`, and they all go out together through `http.batch()`. Turn off **Load all voiceovers** to load only the preferred one.
+
+#### Fallback: combined MP4 files
+
+Turn off **Separate voiceover and quality menus** to use rezka's muxed MP4 files directly. Grayjay then shows voiceovers as filter buttons (🔊 Tycoon, 🔊 Оригинал, …) above the quality list. A button only filters the list; the audio changes when you tap a quality row under it. In this mode "1080p Ultra" is reported as 1920×1081. Grayjay's "simplify sources" option merges sources with the same pixel count and language, and this keeps Ultra from being merged into 1080p.
 
 ## Login
 
@@ -85,7 +103,7 @@ bun test/e2e.ts --guest
 
 - Loads the home feed.
 - Searches each film from [publicdomainmovies.info/top-movies](https://publicdomainmovies.info/top-movies/), first in English, then by its Russian title. It confirms each match by checking the original title on the details page.
-- Opens the details and range-requests every quality of the preferred voiceover plus one stream of every other voiceover. It sends Grayjay's player User-Agent and expects a `206` with `video/*`.
+- Opens the details and checks every video and audio source. For each one it loads the HLS playlist, passes a segment from the middle through the source's request modifier as Grayjay does, and range-requests it with Grayjay's player User-Agent. It expects MPEG-TS under 20 MB, which catches the CDN's whole-MP4 fallback. It also checks the muxed fallback mode, where it range-requests the MP4 files.
 - Forces an Anubis challenge and checks that the solver passes it.
 - Logs in through `ajax/login/` with `.secrets/rezka.env`, then repeats the checks and compares the results. That file holds `REZKA_LOGIN` and `REZKA_PASSWORD`. It is read as data, never sourced, and never printed.
 - Opens a series playlist and an episode.

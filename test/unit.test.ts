@@ -73,6 +73,62 @@ describe("parseSubtitles", () => {
   });
 });
 
+describe("menu labels", () => {
+  test("voiceover buttons read as audio and drop rezka's subtitle note", () => {
+    expect(call("voiceoverLabel", { name: "Оригинал (+субтитры)" })).toBe("🔊 Оригинал");
+    expect(call("voiceoverLabel", { name: "Цікава Ідея (Украинский)" })).toBe("🔊 Цікава Ідея (Украинский)");
+  });
+
+  test("maps rezka's Ukrainian subtitle code to ISO 639-1", () => {
+    expect(call("parseSubtitles", "[Українська]https://s/ua.vtt", { Українська: "ua" })[0].language).toBe("uk");
+  });
+});
+
+describe("separate audio/video sources", () => {
+  const t = (id: string, name: string, extra: Record<string, string> = {}) => ({ id, name, language: "", isCamrip: "0", isAds: "0", isDirector: "0", ...extra });
+  const streams = (...qs: string[]) => qs.map((q) => ({ quality: q, url: `https://cdn/${q.replace(" ", "_")}.mp4` }));
+
+  test("rewrites audio playlist segments to the audio-only form", () => {
+    expect(call("audioOnlySegmentUrl", "https://n.cdn/x/abc.mp4:hls:seg-12-a1.ts")).toBe("https://n.cdn/x/abc.mp4:hls:seg-12-v2-a1.ts");
+    expect(call("audioOnlySegmentUrl", "https://n.cdn/x/abc.mp4:hls:manifest-v2-a1.m3u8")).toBe("https://n.cdn/x/abc.mp4:hls:manifest-v2-a1.m3u8");
+    expect(call("audioOnlySegmentUrl", "https://n.cdn/x/abc.mp4:hls:seg-3-v1.ts")).toBe("https://n.cdn/x/abc.mp4:hls:seg-3-v1.ts");
+  });
+
+  test("video from the voiceover with most qualities, audio per voiceover, preferred first", () => {
+    const tycoon = t("85", "Tycoon");
+    const prestige = t("333", "Film Prestige");
+    const original = t("238", "Оригинал (+субтитры)");
+    const camrip = t("1", "Camrip voice", { isCamrip: "1" });
+    const results = [
+      { translator: tycoon, streams: streams("360p", "1080p", "1080p Ultra"), subtitles: [] },
+      { translator: prestige, streams: streams("360p", "1080p Ultra", "4K"), subtitles: [] },
+      { translator: original, streams: streams("360p", "1080p Ultra", "2K", "4K"), subtitles: [] },
+      { translator: camrip, streams: streams("360p"), subtitles: [] },
+    ];
+    const out = call("buildSeparateSources", results, tycoon, 5800);
+    expect(out.video.map((v: any) => [v.name, v.width, v.height])).toEqual([
+      ["360p", 640, 360], ["1080p Ultra", 1920, 1080], ["2K", 2560, 1440], ["4K", 3840, 2160],
+    ]);
+    expect(out.video[3].url).toBe("https://cdn/4K.mp4:hls:manifest-v1.m3u8");
+    expect(out.audio.map((a: any) => [a.name, a.language, a.priority, a.original])).toEqual([
+      ["Tycoon", "ru", true, false],
+      ["Film Prestige", "ru", false, false],
+      ["Оригинал", "Unknown", false, true],
+    ]);
+    expect(out.audio[0].url).toBe("https://cdn/1080p_Ultra.mp4:hls:manifest-v2-a1.m3u8");
+    expect(out.audio.every((a: any) => a.plugin_type === "HLSSource")).toBe(true);
+    const modifier = out.audio[0].getRequestModifier();
+    expect(modifier.modifyRequest("https://n/a.mp4:hls:seg-7-a1.ts", { A: "b" })).toEqual({ url: "https://n/a.mp4:hls:seg-7-v2-a1.ts", headers: { A: "b" } });
+  });
+
+  test("muxed fallback keeps voiceovers as language filters", () => {
+    const tycoon = t("85", "Tycoon");
+    const out = call("buildMuxedSources", [{ translator: tycoon, streams: streams("360p"), subtitles: [] }], tycoon, 100);
+    expect(out.audio).toBeNull();
+    expect(out.video[0]).toMatchObject({ plugin_type: "VideoUrlSource", name: "360p", language: "🔊 Tycoon", original: true });
+  });
+});
+
 describe("URL routing", () => {
   test("accepts item pages on rezka and its mirrors", () => {
     expect(plugin.source.isContentDetailsUrl("https://rezka.ag/films/horror/2099-noch-zhivyh-mertvecov-1968.html")).toBe(true);
